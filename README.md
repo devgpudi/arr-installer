@@ -44,6 +44,8 @@ cd arr-installer
 sudo ./install.sh
 ```
 
+> If the executable bit was lost (for example when downloading a ZIP or checking out on Windows), run `chmod +x install.sh` or `sudo bash install.sh`.
+
 ### Optional CLI Flags
 
 - **Preview without making changes**:
