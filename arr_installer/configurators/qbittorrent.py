@@ -16,7 +16,7 @@ from rich.console import Console
 from arr_installer.configurators.base import wait_for_http
 from arr_installer.constants import COMPOSE_FILE, CONFIG_DIR
 from arr_installer.models import RuntimeSecrets
-from arr_installer.system.ubuntu import run_cmd
+from arr_installer.system.ubuntu import compose_command, run_cmd
 
 _TEMP_PASS_RE = re.compile(
     r"temporary password is provided for this session:\s*(\S+)",
@@ -156,7 +156,7 @@ def _reset_credentials_via_conf(
 
     console.print("Updating qBittorrent WebUI credentials via qBittorrent.conf...")
     run_cmd(
-        ["docker", "compose", "-f", str(compose_file), "stop", "qbittorrent"],
+        [*compose_command(), "-f", str(compose_file), "stop", "qbittorrent"],
         check=False,
         capture=True,
         timeout=30,
@@ -174,7 +174,7 @@ def _reset_credentials_via_conf(
         pass
 
     run_cmd(
-        ["docker", "compose", "-f", str(compose_file), "start", "qbittorrent"],
+        [*compose_command(), "-f", str(compose_file), "start", "qbittorrent"],
         check=True,
         capture=True,
         timeout=30,

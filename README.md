@@ -1,6 +1,6 @@
 # arr-installer
 
-Interactive, TRaSH-Guides-compliant `*arr` stack installer, NAS share discoverer, and auto-configurator for Ubuntu Server (tested on **Ubuntu Server 26.04.1 LTS**).
+Interactive, TRaSH-Guides-compliant `*arr` stack installer, NAS share discoverer, and auto-configurator for Debian/Ubuntu servers (tested on **Ubuntu Server 26.04.1 LTS** and **Debian 13 Trixie**).
 
 ## Features
 
@@ -36,7 +36,7 @@ Interactive, TRaSH-Guides-compliant `*arr` stack installer, NAS share discoverer
 - FlareSolverr is optional but strongly recommended for Cloudflare-protected indexers.
 - Usenet is not part of this stack: qBittorrent is the sole download client.
 
-## Quick Start (on Ubuntu Server)
+## Quick Start (on Debian/Ubuntu Server)
 
 ```bash
 git clone https://github.com/devgpudi/arr-installer.git

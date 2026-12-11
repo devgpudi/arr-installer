@@ -16,7 +16,7 @@ from arr_installer.constants import (
 )
 from arr_installer.docker.registry import APP_REGISTRY
 from arr_installer.models import StackState
-from arr_installer.system.ubuntu import run_cmd
+from arr_installer.system.ubuntu import compose_command, run_cmd
 
 _JINJA_ENV = Environment(
     loader=PackageLoader("arr_installer.docker", "templates"),
@@ -104,7 +104,7 @@ def compose_down(
         console.print("[dim](dry-run) Would run: docker compose down[/dim]")
         return
     run_cmd(
-        ["docker", "compose", "-f", str(compose_file), "down"],
+        [*compose_command(), "-f", str(compose_file), "down"],
         check=False,
     )
 
@@ -121,14 +121,14 @@ def compose_up(
     if dry_run:
         console.print("[dim](dry-run) Would pull images and run docker compose up -d.[/dim]")
         return
+    compose = compose_command()
     if pull:
         console.print("Pulling container images (this may take a moment on first run)...")
-        run_cmd(["docker", "compose", "-f", str(compose_file), "pull", "--quiet"])
+        run_cmd([*compose, "-f", str(compose_file), "pull", "--quiet"])
     console.print("Starting containers...")
     run_cmd(
         [
-            "docker",
-            "compose",
+            *compose,
             "-f",
             str(compose_file),
             "up",

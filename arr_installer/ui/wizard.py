@@ -276,7 +276,7 @@ def _prompt_nas_storage(
         )
         mount_point = _ask(
             questionary.text(
-                "Local mount point on this Ubuntu server:",
+                "Local mount point on this server:",
                 default=default_mp,
                 validate=lambda v: True if v.strip().startswith("/") else "Use an absolute path",
                 style=_STYLE,

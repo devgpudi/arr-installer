@@ -111,6 +111,7 @@ def execute_deployment(
     ensure_docker_installed(
         console,
         codename=sys_info.codename,
+        distro_id=sys_info.distro_id,
         username=state.username,
         dry_run=dry_run,
     )
@@ -251,7 +252,7 @@ def execute_deployment(
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="arr-installer",
-        description="Guided TRaSH-Guides *arr stack installer & configurator for Ubuntu Server",
+        description="Guided TRaSH-Guides *arr stack installer & configurator for Debian/Ubuntu Server",
     )
     parser.add_argument(
         "--dry-run",

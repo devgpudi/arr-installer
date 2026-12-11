@@ -1,4 +1,4 @@
-"""Ubuntu Server provisioning: packages, Docker Engine, user/GID & GPU detection."""
+"""Debian/Ubuntu Server provisioning: packages, Docker Engine, user/GID & GPU detection."""
 
 from __future__ import annotations
 
@@ -18,6 +18,7 @@ class SystemInfo:
 
     os_pretty_name: str
     codename: str
+    distro_id: str
     default_user: str
     default_uid: int
     default_gid: int
@@ -128,6 +129,7 @@ def detect_system_info() -> SystemInfo:
     return SystemInfo(
         os_pretty_name=os_rel.get("PRETTY_NAME", "Ubuntu Server"),
         codename=os_rel.get("VERSION_CODENAME", "resolute"),
+        distro_id=os_rel.get("ID", "ubuntu").lower(),
         default_user=sudo_user,
         default_uid=uid,
         default_gid=gid,
@@ -173,22 +175,44 @@ def ensure_system_packages(console: Console, *, dry_run: bool = False) -> None:
     console.print("[green]✓[/green] System prerequisites installed.")
 
 
+def compose_argv() -> list[str] | None:
+    """Return the available Docker Compose v2 command prefix, if any."""
+    if shutil.which("docker"):
+        res = run_cmd(["docker", "compose", "version"], check=False, capture=True)
+        if res.returncode == 0:
+            return ["docker", "compose"]
+
+    # Debian ships Compose v2 as a standalone `docker-compose` binary
+    if shutil.which("docker-compose"):
+        res = run_cmd(["docker-compose", "version"], check=False, capture=True)
+        output = (res.stdout or "").lower()
+        if res.returncode == 0 and ("version v2" in output or "version 2." in output):
+            return ["docker-compose"]
+    return None
+
+
+def compose_command() -> list[str]:
+    """Return the Docker Compose v2 command prefix or raise if unavailable."""
+    command = compose_argv()
+    if command is None:
+        raise RuntimeError("Docker Compose v2 is required but was not found.")
+    return command
+
+
 def is_docker_installed() -> bool:
     """Return True if Docker Engine and Docker Compose v2 are both available."""
-    if not shutil.which("docker"):
-        return False
-    res = run_cmd(["docker", "compose", "version"], check=False, capture=True)
-    return res.returncode == 0
+    return shutil.which("docker") is not None and compose_argv() is not None
 
 
 def ensure_docker_installed(
     console: Console,
     *,
     codename: str = "resolute",
+    distro_id: str = "ubuntu",
     username: str | None = None,
     dry_run: bool = False,
 ) -> None:
-    """Install Docker Engine & Compose v2 (official repo with Ubuntu fallback)."""
+    """Install Docker Engine & Compose v2 (official repo with distro fallback)."""
     if is_docker_installed():
         console.print("[green]✓[/green] Docker Engine & Compose v2 already installed.")
         _ensure_docker_service_and_group(console, username=username, dry_run=dry_run)
@@ -200,15 +224,20 @@ def ensure_docker_installed(
         return
 
     env = {"DEBIAN_FRONTEND": "noninteractive"}
-    official_ok = _try_install_official_docker(codename, env)
+    official_ok = _try_install_official_docker(codename, distro_id, env)
     if not official_ok:
+        fallback_packages = (
+            ["docker.io", "docker-compose"]
+            if distro_id == "debian"
+            else ["docker.io", "docker-compose-v2"]
+        )
         console.print(
             "[yellow]![/yellow] Official Docker repo unavailable for this codename; "
-            "falling back to Ubuntu's docker.io + docker-compose-v2."
+            f"falling back to distro packages ({' + '.join(fallback_packages)})."
         )
         run_cmd(["apt-get", "update", "-qq"], env=env)
         run_cmd(
-            ["apt-get", "install", "-y", "-qq", "docker.io", "docker-compose-v2"],
+            ["apt-get", "install", "-y", "-qq", *fallback_packages],
             env=env,
         )
 
@@ -216,14 +245,18 @@ def ensure_docker_installed(
     console.print("[green]✓[/green] Docker Engine & Compose v2 ready.")
 
 
-def _try_install_official_docker(codename: str, env: dict[str, str]) -> bool:
-    """Attempt installing docker-ce from download.docker.com for Ubuntu codename."""
+def _try_install_official_docker(
+    codename: str, distro_id: str, env: dict[str, str]
+) -> bool:
+    """Attempt installing docker-ce from download.docker.com for the host distro."""
+    repo_distro = "debian" if distro_id == "debian" else "ubuntu"
+    repo_url = f"https://download.docker.com/linux/{repo_distro}"
     try:
         probe = run_cmd(
             [
                 "curl",
                 "-fsSI",
-                f"https://download.docker.com/linux/ubuntu/dists/{codename}/Release",
+                f"{repo_url}/dists/{codename}/Release",
             ],
             check=False,
             capture=True,
@@ -239,7 +272,7 @@ def _try_install_official_docker(codename: str, env: dict[str, str]) -> bool:
             [
                 "curl",
                 "-fsSL",
-                "https://download.docker.com/linux/ubuntu/gpg",
+                f"{repo_url}/gpg",
                 "-o",
                 str(gpg_path),
             ]
@@ -250,7 +283,7 @@ def _try_install_official_docker(codename: str, env: dict[str, str]) -> bool:
         sources_file = Path("/etc/apt/sources.list.d/docker.sources")
         sources_file.write_text(
             "Types: deb\n"
-            "URIs: https://download.docker.com/linux/ubuntu\n"
+            f"URIs: {repo_url}\n"
             f"Suites: {codename}\n"
             "Components: stable\n"
             f"Architectures: {arch}\n"
