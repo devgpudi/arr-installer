@@ -29,9 +29,15 @@ def create_folders(base_path: Path, selected_services: set[str]):
     console.print("[green]Folder structure checked[/green]")
 
 
-def _port(config: InstallConfig, container_port: int, protocol: str = "tcp") -> str:
+def _port(
+    config: InstallConfig,
+    published_port: int,
+    container_port: int | None = None,
+    protocol: str = "tcp",
+) -> str:
     host = f"{config.server_ip}:" if config.bind_ip else ""
-    return f"{host}{container_port}:{container_port}/{protocol}"
+    internal_port = container_port or published_port
+    return f"{host}{published_port}:{internal_port}/{protocol}"
 
 
 def _healthcheck(
@@ -103,8 +109,8 @@ def _servarr(
         spec.container_name,
         config,
         [f"./{SERVICE_DIRS[key]}:/config", *(extra_volumes or [])],
-        [_port(config, spec.port)],
-        healthcheck_port=spec.port,
+        [_port(config, spec.port, spec.internal_port)],
+        healthcheck_port=spec.internal_port,
         healthcheck_path=spec.healthcheck_path,
         healthcheck_auth=spec.healthcheck_auth,
     )
@@ -117,12 +123,12 @@ def build_compose(config: InstallConfig) -> dict:
 
     if "qbittorrent" in selected:
         spec = SERVICES["qbittorrent"]
-        published_ports = [_port(config, spec.port)]
+        published_ports = [_port(config, spec.port, spec.internal_port)]
         for extra_port in spec.extra_ports:
             published_ports.extend(
                 [
-                    _port(config, extra_port, "tcp"),
-                    _port(config, extra_port, "udp"),
+                    _port(config, extra_port, protocol="tcp"),
+                    _port(config, extra_port, protocol="udp"),
                 ]
             )
         services["qbittorrent"] = _linuxserver(
@@ -135,10 +141,10 @@ def build_compose(config: InstallConfig) -> dict:
             ],
             published_ports,
             {
-                "WEBUI_PORT": str(spec.port),
+                "WEBUI_PORT": str(spec.internal_port),
                 "TORRENTING_PORT": str(spec.extra_ports[0]),
             },
-            healthcheck_port=spec.port,
+            healthcheck_port=spec.internal_port,
             healthcheck_path=spec.healthcheck_path,
             healthcheck_auth=spec.healthcheck_auth,
         )
@@ -162,8 +168,8 @@ def build_compose(config: InstallConfig) -> dict:
                 _service_volume("jellyfin", "/config"),
                 "./data/media:/data/media",
             ],
-            [_port(config, spec.port)],
-            healthcheck_port=spec.port,
+            [_port(config, spec.port, spec.internal_port)],
+            healthcheck_port=spec.internal_port,
             healthcheck_path=spec.healthcheck_path,
         )
 
@@ -175,7 +181,7 @@ def build_compose(config: InstallConfig) -> dict:
             "init": True,
             "environment": {"LOG_LEVEL": "info", "TZ": config.timezone},
             "volumes": [_service_volume("jellyseerr", "/app/config")],
-            "ports": [_port(config, spec.port)],
+            "ports": [_port(config, spec.port, spec.internal_port)],
             "restart": "unless-stopped",
             "security_opt": ["no-new-privileges:true"],
             "cap_drop": ["ALL"],
@@ -191,8 +197,8 @@ def build_compose(config: InstallConfig) -> dict:
                 _service_volume("bazarr", "/config"),
                 "./data:/data",
             ],
-            [_port(config, spec.port)],
-            healthcheck_port=spec.port,
+            [_port(config, spec.port, spec.internal_port)],
+            healthcheck_port=spec.internal_port,
             healthcheck_path=spec.healthcheck_path,
         )
 
@@ -207,13 +213,16 @@ def build_compose(config: InstallConfig) -> dict:
                 "CAPTCHA_SOLVER": "none",
                 "TZ": config.timezone,
             },
-            "ports": [_port(config, spec.port)],
+            "ports": [_port(config, spec.port, spec.internal_port)],
             "restart": "unless-stopped",
         }
 
     if "dashy" in selected:
         spec = SERVICES["dashy"]
-        dashy_environment = {"TZ": config.timezone}
+        dashy_environment = {
+            "TZ": config.timezone,
+            "PORT": str(spec.internal_port),
+        }
         if config.weather_city and config.weather_api_key:
             dashy_environment[DASHY_WEATHER_ENV] = config.weather_api_key
         services["dashy"] = {
@@ -223,7 +232,7 @@ def build_compose(config: InstallConfig) -> dict:
             "volumes": [
                 f"./{SERVICE_DIRS['dashy']}/conf.yml:/app/user-data/conf.yml"
             ],
-            "ports": [_port(config, spec.port)],
+            "ports": [_port(config, spec.port, spec.internal_port)],
             "restart": "unless-stopped",
         }
 

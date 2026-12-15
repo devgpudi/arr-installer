@@ -20,6 +20,18 @@ def test_internal_url_uses_container_names():
     assert internal_url("qbittorrent") == "http://qbittorrent:8080"
 
 
+def test_dashy_publishes_4000_and_listens_on_8080():
+    dashy = SERVICES["dashy"]
+
+    assert dashy.port == 4000
+    assert dashy.internal_port == 8080
+    assert internal_url("dashy") == "http://dashy:8080"
+
+
+def test_internal_port_defaults_to_published_port():
+    assert SERVICES["radarr"].internal_port == SERVICES["radarr"].port
+
+
 def test_service_directories_skip_flaresolverr():
     assert "flaresolverr" not in SERVICE_DIRS
     assert SERVICE_DIRS["jellyseerr"] == "config/jellyseerr"

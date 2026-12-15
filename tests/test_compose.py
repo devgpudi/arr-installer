@@ -76,6 +76,22 @@ def test_compose_publishes_qbittorrent_peer_port_and_healthchecks():
     assert "healthcheck" in document["services"]["jellyfin"]
 
 
+def test_compose_maps_dashy_published_port_to_container_port():
+    document = build_compose(make_config({"dashy"}))
+    dashy = document["services"]["dashy"]
+
+    assert dashy["ports"] == ["4000:8080/tcp"]
+    assert dashy["environment"]["PORT"] == "8080"
+
+
+def test_compose_binds_dashy_ports_to_selected_ip_when_requested():
+    document = build_compose(make_config({"dashy"}, bind_ip=True))
+
+    assert document["services"]["dashy"]["ports"] == [
+        "192.168.1.10:4000:8080/tcp"
+    ]
+
+
 def test_compose_binds_ports_to_selected_ip_when_requested():
     document = build_compose(make_config(ALL_SERVICES, bind_ip=True))
 

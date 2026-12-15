@@ -210,7 +210,7 @@ uv run main.py --config install.yml --generate-only
 
 As imagens são fixadas em versões testadas para tornar a instalação reproduzível:
 
-| Serviço | Imagem | Porta publicada |
+| Serviço | Imagem | Porta publicada (host) |
 | --- | --- | --- |
 | qBittorrent | `lscr.io/linuxserver/qbittorrent:5.3.1` | `8080`, `6881/tcp`, `6881/udp` |
 | Prowlarr | `lscr.io/linuxserver/prowlarr:3.1.0` | `9696` |
@@ -220,7 +220,9 @@ As imagens são fixadas em versões testadas para tornar a instalação reproduz
 | Jellyseerr | `ghcr.io/seerr-team/seerr:v3.0.1` | `5055` |
 | Bazarr | `lscr.io/linuxserver/bazarr:1.6.3` | `6767` |
 | FlareSolverr | `flaresolverr/flaresolverr:v3.5.2` | `8191` |
-| Dashy | `lissy93/dashy:4.10.4` | `4000` |
+| Dashy | `lissy93/dashy:4.10.4` | `4000` → `8080` (container) |
+
+O Dashy escuta em `8080` dentro do container. O Compose publica essa porta como `4000` no host (`4000:8080`), então o dashboard continua acessível em `http://<IP-do-servidor>:4000`.
 
 As versões ficam centralizadas em [`config.py`](config.py), no dicionário `SERVICES`. Para atualizar, troque a tag, rode os testes e valide a stack antes de publicar.
 

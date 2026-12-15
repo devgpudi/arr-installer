@@ -48,12 +48,18 @@ class ServiceSpec:
     healthcheck_auth: bool = False
     api_version: str = "v3"
     extra_ports: tuple[int, ...] = ()
+    container_port: int | None = None
     compose_name: str | None = None
     checked: bool = True
 
     @property
     def container_name(self) -> str:
         return self.compose_name or self.key
+
+    @property
+    def internal_port(self) -> int:
+        """Port the application listens on inside its container."""
+        return self.container_port or self.port
 
 
 # Images are pinned to tested upstream versions for reproducible installs.
@@ -144,6 +150,7 @@ SERVICES: dict[str, ServiceSpec] = {
         image="lissy93/dashy:4.10.4",
         icon="fas fa-tachometer-alt",
         api_version="v1",
+        container_port=8080,
     ),
 }
 
@@ -151,7 +158,7 @@ SERVICES: dict[str, ServiceSpec] = {
 def internal_url(key: str, path: str = "") -> str:
     """URL used for container-to-container traffic (Compose network)."""
     spec = SERVICES[key]
-    return f"http://{spec.container_name}:{spec.port}{path}"
+    return f"http://{spec.container_name}:{spec.internal_port}{path}"
 
 
 # Order used by the live status table and the final summary.

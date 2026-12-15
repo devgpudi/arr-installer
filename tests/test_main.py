@@ -23,11 +23,12 @@ def make_config(selected_services: set[str]) -> InstallConfig:
 
 def test_build_status_data_uses_central_service_metadata():
     data = main_module.build_status_data(
-        make_config({"qbittorrent", "jellyseerr", "jellyfin", "radarr"})
+        make_config({"qbittorrent", "jellyseerr", "jellyfin", "radarr", "dashy"})
     )
 
     assert data["qBittorrent"]["url"] == "http://192.168.1.10:8080"
     assert data["Jellyseerr"]["url"] == "http://192.168.1.10:5055"
+    assert data["Dashy"]["url"] == "http://192.168.1.10:4000"
     assert data["Jellyseerr"]["auth"]["label"] == "Uses Jellyfin"
     assert data["Jellyfin"]["link"]["label"] == "N/A"
 
