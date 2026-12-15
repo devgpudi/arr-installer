@@ -2,6 +2,7 @@ from pathlib import Path
 
 import yaml
 
+from config import DASHY_WEATHER_ENV
 from docker import build_compose, render_compose
 from models import InstallConfig
 
@@ -18,7 +19,12 @@ ALL_SERVICES = {
 }
 
 
-def make_config(selected_services: set[str], bind_ip: bool = False) -> InstallConfig:
+def make_config(
+    selected_services: set[str],
+    bind_ip: bool = False,
+    weather_city: str | None = None,
+    weather_api_key: str | None = None,
+) -> InstallConfig:
     return InstallConfig(
         install_path=Path("C:/Server"),
         timezone="UTC",
@@ -30,6 +36,8 @@ def make_config(selected_services: set[str], bind_ip: bool = False) -> InstallCo
         bind_ip=bind_ip,
         puid=1000,
         pgid=1000,
+        weather_city=weather_city,
+        weather_api_key=weather_api_key,
     )
 
 
@@ -83,6 +91,22 @@ def test_compose_seerr_is_hardened_and_uses_internal_service_name():
     assert seerr["init"] is True
     assert "no-new-privileges:true" in seerr["security_opt"]
     assert seerr["cap_drop"] == ["ALL"]
+
+
+def test_compose_exposes_dashy_weather_key_only_when_configured():
+    without_weather = build_compose(make_config({"dashy"}))
+    assert DASHY_WEATHER_ENV not in without_weather["services"]["dashy"]["environment"]
+
+    with_weather = build_compose(
+        make_config(
+            {"dashy"},
+            weather_city="Sao Paulo",
+            weather_api_key="secret-weather-key",
+        )
+    )
+    assert with_weather["services"]["dashy"]["environment"][DASHY_WEATHER_ENV] == (
+        "secret-weather-key"
+    )
 
 
 def test_compose_images_are_pinned_to_tested_versions():

@@ -181,7 +181,14 @@ def _preconfigure_dashy(config: InstallConfig, interactive: bool):
                 "with a .bak backup.[/dim]"
             )
 
-    pre_configure_dashy(config.install_path, config.selected_services, config.server_ip)
+    pre_configure_dashy(
+        config.install_path,
+        config.selected_services,
+        config.server_ip,
+        timezone=config.timezone,
+        weather_city=config.weather_city,
+        weather_api_key=config.weather_api_key,
+    )
 
 
 def _warn_windows_sqlite():
@@ -531,6 +538,7 @@ def main(
         return 2
 
     register_secret(config.admin_pass)
+    register_secret(config.weather_api_key or "")
     set_api_host(config.server_ip if config.bind_ip else "localhost")
 
     if dry_run:

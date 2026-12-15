@@ -70,6 +70,27 @@ def test_load_install_config_requires_credentials(tmp_path):
         load_install_config(config_file)
 
 
+def test_load_install_config_accepts_weather_settings(tmp_path):
+    config = load_install_config(
+        write_config(
+            tmp_path,
+            weather_city="  Sao Paulo  ",
+            weather_api_key="  weather-key  ",
+        )
+    )
+
+    assert config.weather_city == "Sao Paulo"
+    assert config.weather_api_key == "weather-key"
+
+
+def test_load_install_config_requires_complete_weather_settings(tmp_path):
+    with pytest.raises(ValueError, match="provided together"):
+        load_install_config(write_config(tmp_path, weather_city="Sao Paulo"))
+
+    with pytest.raises(ValueError, match="provided together"):
+        load_install_config(write_config(tmp_path, weather_api_key="weather-key"))
+
+
 def test_validate_install_path_rejects_files(tmp_path):
     file_path = tmp_path / "not-a-directory"
     file_path.write_text("content", encoding="utf-8")

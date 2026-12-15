@@ -9,7 +9,7 @@ import questionary
 import yaml
 from rich.markup import escape
 
-from config import SERVICE_DIRS, SERVICES
+from config import DASHY_WEATHER_ENV, SERVICE_DIRS, SERVICES
 from models import InstallConfig
 from ui import Panel, console
 
@@ -213,10 +213,13 @@ def build_compose(config: InstallConfig) -> dict:
 
     if "dashy" in selected:
         spec = SERVICES["dashy"]
+        dashy_environment = {"TZ": config.timezone}
+        if config.weather_city and config.weather_api_key:
+            dashy_environment[DASHY_WEATHER_ENV] = config.weather_api_key
         services["dashy"] = {
             "image": spec.image,
             "container_name": spec.container_name,
-            "environment": {"TZ": config.timezone},
+            "environment": dashy_environment,
             "volumes": [
                 f"./{SERVICE_DIRS['dashy']}/conf.yml:/app/user-data/conf.yml"
             ],

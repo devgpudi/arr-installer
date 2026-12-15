@@ -33,6 +33,8 @@ CONFIG_FILE_KEYS = {
     "bind_ip",
     "puid",
     "pgid",
+    "weather_city",
+    "weather_api_key",
 }
 
 
@@ -237,6 +239,57 @@ def prompt_admin_email() -> str:
             console.print(f"[yellow]{exc}[/yellow]")
 
 
+def prompt_dashy_weather() -> tuple[str | None, str | None]:
+    console.print(
+        Panel.fit(
+            "[bold cyan]Dashy Widgets[/bold cyan]\n"
+            "[dim]The native weather widget uses a free OpenWeatherMap API key. "
+            "Enter a city and key, or press Enter to skip.[/dim]",
+            border_style="cyan",
+        )
+    )
+    city = questionary.text(
+        "Weather city (optional, press Enter to skip):"
+    ).ask()
+    if city is None or not city.strip():
+        return None, None
+    api_key = questionary.password(
+        "OpenWeatherMap API key (press Enter to skip weather):"
+    ).ask()
+    if api_key is None or not api_key.strip():
+        console.print(
+            "[yellow]Weather widget skipped. Set weather_city and "
+            "weather_api_key in the YAML config to enable it later.[/yellow]"
+        )
+        return None, None
+    return city.strip(), api_key.strip()
+
+
+def _parse_weather_settings(
+    data: dict,
+) -> tuple[str | None, str | None]:
+    raw_city = data.get("weather_city")
+    raw_key = data.get("weather_api_key")
+    if raw_city is not None and not isinstance(raw_city, str):
+        raise ValueError("weather_city must be a string.")
+    if raw_key is not None and not isinstance(raw_key, str):
+        raise ValueError("weather_api_key must be a string.")
+
+    city = (raw_city or "").strip()
+    api_key = (raw_key or "").strip()
+    if not city and not api_key:
+        return None, None
+    if not city or not api_key:
+        raise ValueError(
+            "weather_city and weather_api_key must be provided together."
+        )
+    if "\n" in city or "\n" in api_key:
+        raise ValueError(
+            "weather_city and weather_api_key must be single-line values."
+        )
+    return city, api_key
+
+
 def load_install_config(
     config_file: Path, create_path: bool = True
 ) -> InstallConfig:
@@ -308,6 +361,8 @@ def load_install_config(
     if puid <= 0 or pgid <= 0:
         raise ValueError("puid and pgid must be positive integers.")
 
+    weather_city, weather_api_key = _parse_weather_settings(data)
+
     return InstallConfig(
         install_path=install_path,
         timezone=timezone,
@@ -319,6 +374,8 @@ def load_install_config(
         bind_ip=bind_ip,
         puid=puid,
         pgid=pgid,
+        weather_city=weather_city,
+        weather_api_key=weather_api_key,
     )
 
 
@@ -372,6 +429,10 @@ def get_user_input(dry_run: bool = False) -> InstallConfig:
     )
     selected_services = normalize_services(selected_services)
 
+    weather_city, weather_api_key = None, None
+    if "dashy" in selected_services:
+        weather_city, weather_api_key = prompt_dashy_weather()
+
     console.print(
         Panel.fit(
             "[bold cyan]Global Credentials[/bold cyan]\n"
@@ -395,6 +456,8 @@ def get_user_input(dry_run: bool = False) -> InstallConfig:
         bind_ip=bind_ip,
         puid=puid,
         pgid=pgid,
+        weather_city=weather_city,
+        weather_api_key=weather_api_key,
     )
 
     console.print("")

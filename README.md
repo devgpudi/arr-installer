@@ -11,6 +11,7 @@ Instalador em Python para montar uma stack de mídia auto-hospedada com Docker C
 - [Requisitos](#requisitos)
 - [Instalação](#instalação)
 - [Uso interativo](#uso-interativo)
+- [Dashboard Dashy](#dashboard-dashy)
 - [Uso não interativo com YAML](#uso-não-interativo-com-yaml)
 - [Dry-run e geração sem Docker](#dry-run-e-geração-sem-docker)
 - [Portas e versões das imagens](#portas-e-versões-das-imagens)
@@ -35,7 +36,7 @@ Instalador em Python para montar uma stack de mídia auto-hospedada com Docker C
 | **Jellyseerr** | Solicitações de mídia integradas ao Jellyfin |
 | **Bazarr** | Legendas |
 | **FlareSolverr** | Apoio a indexadores protegidos por Cloudflare |
-| **Dashy** | Dashboard com atalhos para todos os serviços |
+| **Dashy** | Dashboard moderno com atalhos, busca e widgets nativos |
 
 ## Recursos
 
@@ -48,7 +49,7 @@ Instalador em Python para montar uma stack de mídia auto-hospedada com Docker C
 - Criação automática das pastas raiz do Radarr/Sonarr
 - Configuração automática do Bazarr e do cliente qBittorrent
 - Bootstrap do Jellyseerr com Jellyfin, Radarr e Sonarr
-- Geração do Dashy em YAML estruturado
+- Dashy com tema Catppuccin, layout masonry, seções agrupadas e widgets de relógio, clima e busca
 - Reexecução idempotente com sincronização de credenciais
 - Tabela de progresso ao vivo com spinners e atualizações thread-safe
 - Healthchecks para os containers LinuxServer
@@ -111,6 +112,7 @@ uv run main.py --help
 - Você pode publicar as portas somente no IP escolhido.
 - Selecionar `Jellyseerr` também habilita `Jellyfin`, `Radarr` e `Sonarr`.
 - Selecionar `FlareSolverr` também habilita `Prowlarr`.
+- Se `Dashy` estiver selecionado, você pode informar cidade e chave do OpenWeatherMap para habilitar o widget de clima (opcional).
 - O instalador pede um usuário, uma senha e um e-mail administrativos.
 - As mesmas credenciais são usadas no qBittorrent e nos download clients dos serviços Arr.
 
@@ -121,6 +123,20 @@ O IP escolhido é usado nos links do Dashy, nas URLs externas do Jellyseerr, na 
 Com bind habilitado, o Compose publica portas como `192.168.1.10:8080:8080`. O próprio instalador também passa a usar esse IP nas chamadas de API.
 
 > **Docker Desktop:** publicar o IP da LAN dentro da VM do Docker pode falhar com `cannot assign requested address`. Nesse caso, mantenha o bind desabilitado.
+
+## Dashboard Dashy
+
+O `conf.yml` gerado usa:
+
+- Tema `catppuccin`, layout `masonry` e interface em português (`pt`).
+- Seções agrupadas: **Visão geral**, **Mídia**, **Downloads** e **Ferramentas** (somente categorias com serviços selecionados são criadas).
+- Widget nativo de **relógio** no timezone configurado no instalador, com formato `pt-BR`.
+- Widget nativo de **busca** com DuckDuckGo, Google e YouTube, além da busca global do Dashy (`Enter` pesquisa no DuckDuckGo; bangs como `/g` e `/y` continuam disponíveis).
+- Widget nativo de **clima** via OpenWeatherMap quando `weather_city` e `weather_api_key` são informados.
+
+O widget de clima precisa de uma chave gratuita do [OpenWeatherMap](https://openweathermap.org/api). Sem cidade e chave, o widget é omitido e o restante do dashboard funciona normalmente.
+
+A chave não é gravada no `conf.yml`: o arquivo referencia a variável `DASHY_WEATHER_API_KEY`, que o Dashy resolve no servidor via proxy. A chave fica no `docker-compose.yml` como variável de ambiente do container e no `install.yml`, portanto restrinja as permissões desses arquivos.
 
 ## Uso não interativo com YAML
 
@@ -151,6 +167,9 @@ admin_pass: "troque-esta-senha"
 admin_email: admin@example.com
 server_ip: 192.168.1.10
 bind_ip: false
+# Opcional: widget de clima nativo do Dashy (OpenWeatherMap)
+# weather_city: "Sao Paulo"
+# weather_api_key: "sua-chave-openweathermap"
 ```
 
 Chaves aceitas:
@@ -166,6 +185,8 @@ Chaves aceitas:
 | `server_ip` | não | Detectado automaticamente quando omitido |
 | `bind_ip` | não | `true` exige que o IP pertença à máquina |
 | `puid` / `pgid` | não | IDs usados pelas imagens LinuxServer |
+| `weather_city` | não | Cidade do widget de clima do Dashy; deve ser usada junto com `weather_api_key` |
+| `weather_api_key` | não | Chave gratuita do OpenWeatherMap; usada via proxy do Dashy |
 
 No modo não interativo:
 
@@ -234,14 +255,15 @@ Ao rodar novamente com as mesmas opções, o instalador sincroniza as credenciai
 - **Prowlarr, Radarr e Sonarr:** as credenciais de login são aplicadas novamente via API (`/api/{versão}/config/host`).
 - **Download clients:** entradas existentes do qBittorrent são atualizadas via `PUT`, incluindo `username`, `password`, host, porta e categorias `tv`/`movies`.
 - **Jellyseerr:** as entradas de Radarr/Sonarr são atualizadas por nome ou host/porta, sem duplicação.
-- **Dashy:** o YAML é regenerado com o IP atual e uma cópia `.bak`.
+- **Dashy:** o YAML é regenerado com o IP atual, tema Catppuccin, seções agrupadas e widgets nativos (relógio, clima e busca), mantendo uma cópia `.bak`.
 
 Limitação conhecida: se o assistente do Jellyfin já foi concluído, o instalador não consegue trocar a senha do administrador sem a senha antiga. Se você alterou a senha fora do instalador, atualize-a na interface do Jellyfin e do Jellyseerr.
 
 ## Segurança
 
-- A senha administrativa não é impressa no resumo e é mascarada como `***` no `arr_installer.log`.
-- O arquivo `install.yml` contém a senha em texto puro. Restrinja as permissões e nunca o envie para o Git.
+- A senha administrativa e a chave de clima não são impressas no resumo e são mascaradas como `***` no `arr_installer.log`.
+- O arquivo `install.yml` contém a senha e, se configurada, a chave de clima em texto puro. Restrinja as permissões e nunca o envie para o Git.
+- A chave do OpenWeatherMap fica no `docker-compose.yml` como `DASHY_WEATHER_API_KEY`; o `conf.yml` contém apenas o nome da variável, resolvida pelo proxy do Dashy no servidor.
 - O `.gitignore` bloqueia `.env`, `config/`, `data/`, `docker-compose.yml` e logs.
 - O qBittorrent usa `HostHeaderValidation=true`, `CSRFProtection=true`, `LocalHostAuth=true` e `AuthSubnetWhitelistEnabled=false`.
 - O Jellyseerr roda com `no-new-privileges:true` e `cap_drop: ALL`.
@@ -329,6 +351,7 @@ Os links internos entre containers continuam funcionando enquanto os nomes de se
 - **Jellyseerr com dados antigos:** atualize as configurações na interface ou restaure o backup.
 - **Windows e SQLite:** pare a stack antes de backups e evite editar arquivos com os containers rodando.
 - **qBittorrent com senha antiga:** confirme que a reexecução terminou sem erros; o container precisa ser parado para a edição do `.conf`.
+- **Widget de clima ausente no Dashy:** informe `weather_city` e `weather_api_key` juntos e rode o instalador novamente; a chave pode ser validada em OpenWeatherMap.
 
 ## Desenvolvimento e testes
 
@@ -347,7 +370,7 @@ O CI executa os mesmos passos em Ubuntu e Windows. Os testes cobrem:
 - atualização de credenciais do qBittorrent
 - atualização de download clients e credenciais Servarr com mocks
 - configuração não interativa e dry-run
-- geração do Dashy
+- geração, layout, agrupamento e widgets do Dashy
 - conflitos de porta
 - mascaramento de segredos em logs
 

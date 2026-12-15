@@ -32,3 +32,8 @@ bind_ip: false
 # Opcional: IDs de usuário/grupo usados pelas imagens LinuxServer.
 # puid: 1000
 # pgid: 1000
+
+# Opcional: widget de clima nativo do Dashy (OpenWeatherMap).
+# Informe cidade e chave juntas. Crie uma chave gratuita em openweathermap.org.
+# weather_city: "Sao Paulo"
+# weather_api_key: "sua-chave-openweathermap"

@@ -1,22 +1,119 @@
 import yaml
 
+from config import DASHY_WEATHER_ENV
 from services.dashy import pre_configure_dashy
 
 
-def test_dashy_config_is_valid_and_only_includes_selected_services(tmp_path):
-    pre_configure_dashy(tmp_path, {"radarr", "jellyseerr"}, "192.168.1.10")
-
+def load_dashy_config(tmp_path):
     config_file = tmp_path / "config/dashy/conf.yml"
     data = yaml.safe_load(config_file.read_text(encoding="utf-8"))
+    return config_file, data
+
+
+def service_items(data):
+    return [
+        item
+        for section in data["sections"]
+        for item in section.get("items", [])
+    ]
+
+
+def overview_widgets(data):
+    section = next(
+        section for section in data["sections"] if section["name"] == "Visão geral"
+    )
+    return {widget["type"]: widget for widget in section["widgets"]}
+
+
+def test_dashy_config_is_modern_and_only_includes_selected_services(tmp_path):
+    pre_configure_dashy(
+        tmp_path,
+        {"radarr", "jellyseerr"},
+        "192.168.1.10",
+        timezone="America/Sao_Paulo",
+    )
+
+    _, data = load_dashy_config(tmp_path)
 
     assert data["pageInfo"]["title"] == "ARR Stack"
-    items = data["sections"][0]["items"]
+    assert data["appConfig"]["theme"] == "catppuccin"
+    assert data["appConfig"]["layout"] == "masonry"
+    assert data["appConfig"]["language"] == "pt"
+    assert data["appConfig"]["webSearch"]["searchEngine"] == "duckduckgo"
+    assert data["appConfig"]["webSearch"]["openUrlsDirectly"] is True
+
+    sections = {section["name"]: section for section in data["sections"]}
+    assert "Visão geral" in sections
+    assert "Mídia" in sections
+    assert "Downloads" not in sections
+    assert "Ferramentas" not in sections
+
+    items = service_items(data)
     assert {item["title"] for item in items} == {"Radarr", "Jellyseerr"}
     assert {item["url"] for item in items} == {
         "http://192.168.1.10:7878",
         "http://192.168.1.10:5055",
     }
     assert all(item["statusCheck"] is True for item in items)
+
+    widgets = overview_widgets(data)
+    assert set(widgets) == {"clock", "custom-search"}
+    assert widgets["clock"]["options"]["timeZone"] == "America/Sao_Paulo"
+    assert widgets["clock"]["options"]["format"] == "pt-BR"
+    search = widgets["custom-search"]["options"]
+    assert search["placeholder"] == "Pesquise na web..."
+    assert [engine["title"] for engine in search["engines"]] == [
+        "DuckDuckGo",
+        "Google",
+        "YouTube",
+    ]
+
+
+def test_dashy_groups_services_by_category(tmp_path):
+    pre_configure_dashy(
+        tmp_path,
+        {"sonarr", "qbittorrent", "prowlarr", "bazarr"},
+        "10.0.0.5",
+    )
+
+    _, data = load_dashy_config(tmp_path)
+    sections = {section["name"]: section for section in data["sections"]}
+
+    assert [section["name"] for section in data["sections"]] == [
+        "Visão geral",
+        "Mídia",
+        "Downloads",
+    ]
+    assert [item["title"] for item in sections["Mídia"]["items"]] == [
+        "Sonarr",
+        "Bazarr",
+    ]
+    assert [item["title"] for item in sections["Downloads"]["items"]] == [
+        "qBittorrent",
+        "Prowlarr",
+    ]
+
+
+def test_dashy_weather_widget_uses_env_placeholder(tmp_path):
+    pre_configure_dashy(
+        tmp_path,
+        {"dashy"},
+        "10.0.0.5",
+        timezone="UTC",
+        weather_city="Sao Paulo",
+        weather_api_key="secret-weather-key",
+    )
+
+    config_file, data = load_dashy_config(tmp_path)
+    widgets = overview_widgets(data)
+    weather = widgets["weather"]
+
+    assert weather["useProxy"] is True
+    assert weather["options"]["apiKey"] == DASHY_WEATHER_ENV
+    assert weather["options"]["city"] == "Sao Paulo"
+    assert weather["options"]["units"] == "metric"
+    assert weather["options"]["hideDetails"] is True
+    assert "secret-weather-key" not in config_file.read_text(encoding="utf-8")
 
 
 def test_dashy_config_backs_up_existing_file(tmp_path):
@@ -28,5 +125,5 @@ def test_dashy_config_backs_up_existing_file(tmp_path):
 
     backup = config_file.with_name("conf.yml.bak")
     assert backup.read_text(encoding="utf-8") == "old: true\n"
-    data = yaml.safe_load(config_file.read_text(encoding="utf-8"))
-    assert data["sections"][0]["items"][0]["title"] == "Sonarr"
+    _, data = load_dashy_config(tmp_path)
+    assert service_items(data)[0]["title"] == "Sonarr"

@@ -4,55 +4,203 @@ from pathlib import Path
 
 import yaml
 
-from config import SERVICE_DIRS, SERVICES
+from config import DASHY_WEATHER_ENV, SERVICE_DIRS, SERVICES
+
+DASHY_SERVICE_SECTIONS = (
+    {
+        "name": "Mídia",
+        "icon": "fas fa-photo-film",
+        "tags": ("midia", "filmes", "series", "legendas"),
+        "services": ("jellyfin", "jellyseerr", "radarr", "sonarr", "bazarr"),
+    },
+    {
+        "name": "Downloads",
+        "icon": "fas fa-download",
+        "tags": ("downloads", "torrent", "indexadores"),
+        "services": ("qbittorrent", "prowlarr", "flaresolverr"),
+    },
+    {
+        "name": "Ferramentas",
+        "icon": "fas fa-toolbox",
+        "tags": ("dashboard", "ferramentas"),
+        "services": ("dashy",),
+    },
+)
+
+SEARCH_ENGINES = (
+    {"title": "DuckDuckGo", "url": "https://duckduckgo.com/?q="},
+    {"title": "Google", "url": "https://www.google.com/search?q="},
+    {"title": "YouTube", "url": "https://www.youtube.com/results?search_query="},
+)
+
+
+def _build_widgets(
+    timezone: str,
+    weather_city: str | None,
+    weather_api_key: str | None,
+) -> list[dict]:
+    widgets = [
+        {
+            "type": "clock",
+            "options": {
+                "timeZone": timezone,
+                "format": "pt-BR",
+                "hideDate": False,
+                "hideSeconds": True,
+            },
+        }
+    ]
+
+    if weather_city and weather_api_key:
+        widgets.append(
+            {
+                "type": "weather",
+                "useProxy": True,
+                "options": {
+                    "apiKey": DASHY_WEATHER_ENV,
+                    "city": weather_city,
+                    "units": "metric",
+                    "hideDetails": True,
+                },
+            }
+        )
+
+    widgets.append(
+        {
+            "type": "custom-search",
+            "options": {
+                "placeholder": "Pesquise na web...",
+                "openingMethod": "newtab",
+                "engines": [dict(engine) for engine in SEARCH_ENGINES],
+            },
+        }
+    )
+    return widgets
+
+
+def _build_items(
+    service_keys: tuple[str, ...] | list[str],
+    selected_services: set[str],
+    server_ip: str,
+    tags: tuple[str, ...] = (),
+) -> list[dict]:
+    return [
+        {
+            "title": SERVICES[key].label,
+            "description": SERVICES[key].description,
+            "icon": SERVICES[key].icon,
+            "url": f"http://{server_ip}:{SERVICES[key].port}",
+            "statusCheck": True,
+            "tags": list(tags),
+        }
+        for key in service_keys
+        if key in selected_services
+    ]
+
+
+def _build_sections(
+    selected_services: set[str],
+    server_ip: str,
+    widgets: list[dict],
+) -> list[dict]:
+    sections: list[dict] = [
+        {
+            "name": "Visão geral",
+            "icon": "fas fa-house",
+            "displayData": {"cols": 5, "cutToHeight": True},
+            "widgets": widgets,
+        }
+    ]
+    grouped: set[str] = set()
+
+    for category in DASHY_SERVICE_SECTIONS:
+        items = _build_items(
+            category["services"],
+            selected_services,
+            server_ip,
+            category["tags"],
+        )
+        if not items:
+            continue
+        grouped.update(category["services"])
+        sections.append(
+            {
+                "name": category["name"],
+                "icon": category["icon"],
+                "displayData": {
+                    "cols": 2 if len(items) > 1 else 1,
+                    "cutToHeight": True,
+                },
+                "items": items,
+            }
+        )
+
+    remaining = [
+        key
+        for key in SERVICES
+        if key in selected_services and key not in grouped
+    ]
+    if remaining:
+        sections.append(
+            {
+                "name": "Outros",
+                "icon": "fas fa-cubes",
+                "displayData": {
+                    "cols": 2 if len(remaining) > 1 else 1,
+                    "cutToHeight": True,
+                },
+                "items": _build_items(
+                    remaining, selected_services, server_ip, ("outros",)
+                ),
+            }
+        )
+
+    return sections
 
 
 def pre_configure_dashy(
-    base_path: Path, selected_services: set[str], server_ip: str
+    base_path: Path,
+    selected_services: set[str],
+    server_ip: str,
+    *,
+    timezone: str = "UTC",
+    weather_city: str | None = None,
+    weather_api_key: str | None = None,
 ):
     config_file = base_path / SERVICE_DIRS["dashy"] / "conf.yml"
     config_file.parent.mkdir(parents=True, exist_ok=True)
 
-    items = [
-        {
-            "title": spec.label,
-            "description": spec.description,
-            "icon": spec.icon,
-            "url": f"http://{server_ip}:{spec.port}",
-            "statusCheck": True,
-        }
-        for key, spec in SERVICES.items()
-        if key in selected_services
-    ]
+    widgets = _build_widgets(timezone, weather_city, weather_api_key)
+    sections = _build_sections(selected_services, server_ip, widgets)
 
     document = {
         "pageInfo": {
             "title": "ARR Stack",
-            "description": "Self-hosted media stack dashboard",
+            "description": "Central de mídia, downloads e serviços",
+            "color": "#cba6f7",
             "navLinks": [
                 {
                     "title": "GitHub",
                     "path": "https://github.com/devgpudi/arr-installer",
                 },
                 {
-                    "title": "Docs",
+                    "title": "Documentação",
                     "path": "https://github.com/devgpudi/arr-installer#readme",
                 },
             ],
         },
         "appConfig": {
-            "theme": "colorful",
-            "layout": "auto",
+            "theme": "catppuccin",
+            "layout": "masonry",
             "iconSize": "medium",
-            "language": "en",
+            "language": "pt",
+            "webSearch": {
+                "searchEngine": "duckduckgo",
+                "openingMethod": "newtab",
+                "openUrlsDirectly": True,
+            },
         },
-        "sections": [
-            {
-                "name": "Media Stack",
-                "icon": "fas fa-server",
-                "items": items,
-            }
-        ],
+        "sections": sections,
     }
 
     if config_file.exists():

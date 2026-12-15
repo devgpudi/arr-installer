@@ -80,6 +80,8 @@ def render_setup_summary(config: InstallConfig):
     summary.add_row("Admin User", config.admin_user)
     summary.add_row("Admin Email", config.admin_email)
     summary.add_row("PUID / PGID", f"{config.puid} / {config.pgid}")
+    if config.weather_city:
+        summary.add_row("Dashy Weather", config.weather_city)
     summary.add_row("Services", service_list)
     return Panel(
         summary,

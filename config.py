@@ -9,6 +9,9 @@ DEFAULT_INSTALL_PATH = "C:\\Server" if os.name == "nt" else "/opt/server"
 # When ports are bound to a specific LAN IP, that IP replaces localhost.
 API_HOST = "localhost"
 
+# Environment variable used by Dashy to substitute the weather API key server-side.
+DASHY_WEATHER_ENV = "DASHY_WEATHER_API_KEY"
+
 # Shared container paths. Keep them here so Compose, Jellyfin, Radarr, Sonarr,
 # Bazarr and the qBittorrent seed always agree.
 TORRENT_PATH = "/data/torrents"

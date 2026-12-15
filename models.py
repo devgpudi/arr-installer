@@ -15,3 +15,5 @@ class InstallConfig:
     bind_ip: bool
     puid: int
     pgid: int
+    weather_city: str | None = None
+    weather_api_key: str | None = None
