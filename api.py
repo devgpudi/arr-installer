@@ -1,4 +1,5 @@
 # API interaction functions
+import copy
 import logging
 import subprocess
 import time
@@ -6,17 +7,19 @@ import xml.etree.ElementTree as ET
 
 import requests
 
-from config import service_url
+from config import ROOT_FOLDERS, SERVICES, internal_url, service_url
 
 
-def wait_for_app_and_get_key(app_name: str, port: int) -> str | None:
+def wait_for_app_and_get_key(app_name: str) -> str | None:
+    spec = SERVICES[app_name]
     key = None
     logging.info(f"[{app_name}] Extracting API Key...")
     for _ in range(45):
         try:
             out = subprocess.check_output(
-                ["docker", "exec", app_name, "cat", "/config/config.xml"],
+                ["docker", "exec", spec.container_name, "cat", "/config/config.xml"],
                 stderr=subprocess.DEVNULL,
+                timeout=15,
             )
             tree = ET.fromstring(out)
             found_key = tree.find("ApiKey").text
@@ -34,13 +37,10 @@ def wait_for_app_and_get_key(app_name: str, port: int) -> str | None:
         return None
 
     logging.info(
-        f"[{app_name}] Found API Key. Waiting for API readiness on port {port}..."
+        f"[{app_name}] Found API Key. Waiting for API readiness on port {spec.port}..."
     )
     headers = {"X-Api-Key": key}
-    test_url = service_url(
-        port,
-        "/api/v1/system/status" if app_name == "prowlarr" else "/api/v3/system/status",
-    )
+    test_url = service_url(spec.port, f"/api/{spec.api_version}/system/status")
 
     for _ in range(30):
         try:
@@ -59,10 +59,11 @@ def wait_for_app_and_get_key(app_name: str, port: int) -> str | None:
 
 
 def set_servarr_credentials(
-    app_name: str, port: int, api_key: str, username: str, password: str, version="v3"
-):
+    app_name: str, api_key: str, username: str, password: str
+) -> tuple[bool, str]:
+    spec = SERVICES[app_name]
     headers = {"X-Api-Key": api_key, "Content-Type": "application/json"}
-    url = service_url(port, f"/api/{version}/config/host")
+    url = service_url(spec.port, f"/api/{spec.api_version}/config/host")
     logging.info(f"[{app_name}] Configuring credentials via API...")
     # Retry loop to handle RemoteDisconnected during app self-restart
     res = None
@@ -95,12 +96,14 @@ def set_servarr_credentials(
                 return True, ""
 
             logging.error(
-                f"[{app_name}] Failed to PUT host config. HTTP {put_res.status_code}: {put_res.text}"
+                f"[{app_name}] Failed to PUT host config. "
+                f"HTTP {put_res.status_code}: {put_res.text}"
             )
             return False, f"HTTP {put_res.status_code}"
 
         logging.error(
-            f"[{app_name}] Failed to GET host config. HTTP {res.status_code}: {res.text}"
+            f"[{app_name}] Failed to GET host config. "
+            f"HTTP {res.status_code}: {res.text}"
         )
         return False, f"GET: {res.status_code}"
     except Exception:
@@ -108,23 +111,34 @@ def set_servarr_credentials(
         return False, "Req Error"
 
 
-def configure_prowlarr_app(prowlarr_key, app_name, app_key, app_port):
-    url_schema = service_url(9696, "/api/v1/applications/schema")
-    url_post = service_url(9696, "/api/v1/applications")
+def configure_prowlarr_app(
+    prowlarr_key: str, app_name: str, app_key: str
+) -> tuple[bool, str]:
+    prowlarr = SERVICES["prowlarr"]
+    app = SERVICES[app_name]
+    url_schema = service_url(
+        prowlarr.port, f"/api/{prowlarr.api_version}/applications/schema"
+    )
+    url_post = service_url(
+        prowlarr.port, f"/api/{prowlarr.api_version}/applications"
+    )
     headers = {"X-Api-Key": prowlarr_key, "Content-Type": "application/json"}
     logging.info(f"[Prowlarr] Linking App {app_name}...")
     try:
         existing = requests.get(url_post, headers=headers, timeout=10).json()
-        if any(app.get("name", "").lower() == app_name.lower() for app in existing):
+        if any(
+            item.get("name", "").lower() == app_name.lower()
+            for item in existing
+        ):
             logging.info(f"[Prowlarr] {app_name} is already linked.")
             return True, ""
 
         schemas = requests.get(url_schema, headers=headers, timeout=10).json()
         schema = next(
             (
-                s
-                for s in schemas
-                if s.get("implementation", "").lower() == app_name.lower()
+                item
+                for item in schemas
+                if item.get("implementation", "").lower() == app_name.lower()
             ),
             None,
         )
@@ -132,15 +146,15 @@ def configure_prowlarr_app(prowlarr_key, app_name, app_key, app_port):
             logging.error(f"[Prowlarr] Schema for {app_name} not found.")
             return False, "No Schema"
 
-        schema["name"] = app_name.capitalize()
+        schema["name"] = app.label
         schema["syncLevel"] = "fullSync"
         schema["appProfileId"] = 1
 
         for field in schema.get("fields", []):
             if field["name"] == "prowlarrUrl":
-                field["value"] = "http://prowlarr:9696"
+                field["value"] = internal_url("prowlarr")
             elif field["name"] == "baseUrl":
-                field["value"] = f"http://{app_name}:{app_port}"
+                field["value"] = internal_url(app_name)
             elif field["name"] == "apiKey":
                 field["value"] = app_key
 
@@ -151,7 +165,8 @@ def configure_prowlarr_app(prowlarr_key, app_name, app_key, app_port):
                 return True, ""
             time.sleep(2)
         logging.error(
-            f"[Prowlarr] Failed to link {app_name}. HTTP {res.status_code}: {res.text}"
+            f"[Prowlarr] Failed to link {app_name}. "
+            f"HTTP {res.status_code}: {res.text}"
         )
         return False, f"HTTP {res.status_code}"
     except Exception:
@@ -159,19 +174,29 @@ def configure_prowlarr_app(prowlarr_key, app_name, app_key, app_port):
         return False, "Req Error"
 
 
-def configure_prowlarr_flaresolverr(prowlarr_key):
-    url_schema = service_url(9696, "/api/v1/indexerproxy/schema")
-    url_post = service_url(9696, "/api/v1/indexerproxy")
+def configure_prowlarr_flaresolverr(prowlarr_key: str) -> tuple[bool, str]:
+    prowlarr = SERVICES["prowlarr"]
+    url_schema = service_url(
+        prowlarr.port, f"/api/{prowlarr.api_version}/indexerproxy/schema"
+    )
+    url_post = service_url(
+        prowlarr.port, f"/api/{prowlarr.api_version}/indexerproxy"
+    )
     headers = {"X-Api-Key": prowlarr_key, "Content-Type": "application/json"}
     logging.info("[Prowlarr] Linking FlareSolverr...")
     try:
         existing = requests.get(url_post, headers=headers, timeout=10).json()
-        if any(p.get("name") == "FlareSolverr" for p in existing):
+        if any(item.get("name") == "FlareSolverr" for item in existing):
             return True, ""
 
         schemas = requests.get(url_schema, headers=headers, timeout=10).json()
         schema = next(
-            (s for s in schemas if s.get("implementation") == "FlareSolverr"), None
+            (
+                item
+                for item in schemas
+                if item.get("implementation") == "FlareSolverr"
+            ),
+            None,
         )
         if not schema:
             return False, "No Schema"
@@ -180,14 +205,15 @@ def configure_prowlarr_flaresolverr(prowlarr_key):
         schema["tags"] = []
         for field in schema.get("fields", []):
             if field["name"] == "host":
-                field["value"] = "http://flaresolverr:8191"
+                field["value"] = internal_url("flaresolverr")
 
         res = requests.post(url_post, json=schema, headers=headers, timeout=15)
         if res.status_code in (200, 201, 202):
             logging.info("[Prowlarr] Successfully linked FlareSolverr.")
             return True, ""
         logging.error(
-            f"[Prowlarr] Failed to link FlareSolverr. HTTP {res.status_code}: {res.text}"
+            f"[Prowlarr] Failed to link FlareSolverr. "
+            f"HTTP {res.status_code}: {res.text}"
         )
         return False, f"HTTP {res.status_code}"
     except Exception:
@@ -195,16 +221,46 @@ def configure_prowlarr_flaresolverr(prowlarr_key):
         return False, "Req Error"
 
 
+def _merge_schema_fields(resource: dict, schema: dict) -> dict:
+    """Applies schema values to the nested fields array used by Servarr APIs."""
+    schema_fields = [
+        dict(field)
+        for field in schema.get("fields", [])
+        if field.get("name")
+    ]
+    existing_fields = resource.get("fields")
+    if not isinstance(existing_fields, list):
+        resource["fields"] = schema_fields
+        return resource
+
+    existing_by_name = {
+        field.get("name"): field
+        for field in existing_fields
+        if isinstance(field, dict) and field.get("name")
+    }
+    for field in schema_fields:
+        current = existing_by_name.get(field["name"])
+        if current is None:
+            existing_fields.append(field)
+        else:
+            current["value"] = field.get("value")
+    return resource
+
+
 def configure_download_client(
     app_name: str,
     api_key: str,
-    port: int,
-    version: str,
     username: str,
     password: str,
-):
-    url_schema = service_url(port, f"/api/{version}/downloadclient/schema")
-    url_post = service_url(port, f"/api/{version}/downloadclient")
+) -> tuple[bool, str]:
+    app = SERVICES[app_name]
+    qbittorrent = SERVICES["qbittorrent"]
+    url_schema = service_url(
+        app.port, f"/api/{app.api_version}/downloadclient/schema"
+    )
+    url_post = service_url(
+        app.port, f"/api/{app.api_version}/downloadclient"
+    )
     headers = {"X-Api-Key": api_key, "Content-Type": "application/json"}
     logging.info(f"[{app_name}] Adding qBittorrent Download Client...")
     try:
@@ -213,9 +269,9 @@ def configure_download_client(
         if existing.status_code == 200:
             existing_client = next(
                 (
-                    c
-                    for c in existing.json()
-                    if c.get("implementation") == "QBittorrent"
+                    client
+                    for client in existing.json()
+                    if client.get("implementation") == "QBittorrent"
                 ),
                 None,
             )
@@ -228,7 +284,11 @@ def configure_download_client(
             return False, f"HTTP {schema_res.status_code}"
 
         schema = next(
-            (s for s in schema_res.json() if s.get("implementation") == "QBittorrent"),
+            (
+                item
+                for item in schema_res.json()
+                if item.get("implementation") == "QBittorrent"
+            ),
             None,
         )
         if not schema:
@@ -240,9 +300,9 @@ def configure_download_client(
         for field in schema.get("fields", []):
             name = field.get("name")
             if name == "host":
-                field["value"] = "qbittorrent"
+                field["value"] = qbittorrent.container_name
             elif name == "port":
-                field["value"] = 8080
+                field["value"] = qbittorrent.port
             elif name == "username":
                 field["value"] = username
             elif name == "password":
@@ -253,14 +313,9 @@ def configure_download_client(
                 field["value"] = "movies"
 
         if existing_client and existing_client.get("id") is not None:
-            updated = dict(existing_client)
-            for field in schema.get("fields", []):
-                field_name = field.get("name")
-                # Keep the credentials the existing client was created with:
-                # qBittorrent's saved WebUI password is preserved on re-runs.
-                if not field_name or field_name in {"username", "password"}:
-                    continue
-                updated[field_name] = field.get("value")
+            updated = _merge_schema_fields(
+                copy.deepcopy(existing_client), schema
+            )
             updated["enable"] = True
 
             res = requests.put(
@@ -271,13 +326,14 @@ def configure_download_client(
             )
             if res.status_code in (200, 201, 202):
                 logging.info(
-                    f"[{app_name}] qBittorrent Download Client refreshed "
-                    "(existing credentials kept)."
+                    f"[{app_name}] qBittorrent Download Client updated "
+                    "(including credentials)."
                 )
                 return True, "Updated"
 
             logging.error(
-                f"[{app_name}] Failed to update DC config. HTTP {res.status_code}: {res.text}"
+                f"[{app_name}] Failed to update DC config. "
+                f"HTTP {res.status_code}: {res.text}"
             )
             return False, f"HTTP {res.status_code}"
 
@@ -289,7 +345,8 @@ def configure_download_client(
             return True, ""
 
         logging.error(
-            f"[{app_name}] Failed to post DC config. HTTP {res.status_code}: {res.text}"
+            f"[{app_name}] Failed to post DC config. "
+            f"HTTP {res.status_code}: {res.text}"
         )
         return False, f"HTTP {res.status_code}"
     except Exception:
@@ -297,25 +354,32 @@ def configure_download_client(
         return False, "Req Error"
 
 
-def get_servarr_defaults(app_name: str, api_key: str, port: int):
+def get_servarr_defaults(app_name: str, api_key: str) -> dict:
+    app = SERVICES[app_name]
     headers = {"X-Api-Key": api_key}
     logging.info(
         f"[{app_name}] Fetching Root Folders and Profiles for Jellyseerr setup..."
     )
     try:
         profiles = requests.get(
-            service_url(port, "/api/v3/qualityprofile"), headers=headers, timeout=5
+            service_url(app.port, f"/api/{app.api_version}/qualityprofile"),
+            headers=headers,
+            timeout=5,
         ).json()
         root_folders = requests.get(
-            service_url(port, "/api/v3/rootfolder"), headers=headers, timeout=5
+            service_url(app.port, f"/api/{app.api_version}/rootfolder"),
+            headers=headers,
+            timeout=5,
         ).json()
 
         default_profile = profiles[0] if profiles else {"id": 1, "name": "Any"}
-        desired_path = (
-            "/data/media/movies" if app_name == "radarr" else "/data/media/tv"
-        )
+        desired_path = ROOT_FOLDERS.get(app_name, "/data/media")
         default_root = next(
-            (folder for folder in root_folders if folder.get("path") == desired_path),
+            (
+                folder
+                for folder in root_folders
+                if folder.get("path") == desired_path
+            ),
             None,
         )
         if not default_root and root_folders:
@@ -331,12 +395,18 @@ def get_servarr_defaults(app_name: str, api_key: str, port: int):
 
         if app_name == "sonarr":
             res = requests.get(
-                service_url(port, "/api/v3/languageprofile"),
+                service_url(
+                    app.port, f"/api/{app.api_version}/languageprofile"
+                ),
                 headers=headers,
                 timeout=5,
             )
-            lp = res.json() if res.status_code == 200 else []
-            defaults["language_profile_id"] = lp[0].get("id", 1) if lp else 1
+            language_profiles = res.json() if res.status_code == 200 else []
+            defaults["language_profile_id"] = (
+                language_profiles[0].get("id", 1)
+                if language_profiles
+                else 1
+            )
 
         return defaults
     except Exception:
@@ -344,16 +414,17 @@ def get_servarr_defaults(app_name: str, api_key: str, port: int):
         fallback = {
             "profile_id": 1,
             "profile_name": "Any",
-            "root_folder": "/data/media/movies"
-            if app_name == "radarr"
-            else "/data/media/tv",
+            "root_folder": ROOT_FOLDERS.get(app_name, "/data/media"),
         }
         if app_name == "sonarr":
             fallback["language_profile_id"] = 1
         return fallback
 
 
-def ensure_servarr_root_folder(app_name: str, api_key: str, port: int, path: str):
+def ensure_servarr_root_folder(
+    app_name: str, api_key: str, path: str
+) -> bool:
+    app = SERVICES[app_name]
     headers = {"X-Api-Key": api_key, "Content-Type": "application/json"}
     logging.info(f"[{app_name}] Ensuring root folder exists: {path}")
 
@@ -361,7 +432,7 @@ def ensure_servarr_root_folder(app_name: str, api_key: str, port: int, path: str
     for _ in range(10):
         try:
             root_res = requests.get(
-                service_url(port, "/api/v3/rootfolder"),
+                service_url(app.port, f"/api/{app.api_version}/rootfolder"),
                 headers=headers,
                 timeout=10,
             )
@@ -386,7 +457,7 @@ def ensure_servarr_root_folder(app_name: str, api_key: str, port: int, path: str
 
     try:
         create_res = requests.post(
-            service_url(port, "/api/v3/rootfolder"),
+            service_url(app.port, f"/api/{app.api_version}/rootfolder"),
             headers=headers,
             json={"path": path},
             timeout=10,

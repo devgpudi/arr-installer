@@ -1,0 +1,39 @@
+from config import (
+    SERVICE_DIRS,
+    SERVICES,
+    internal_url,
+    normalize_services,
+)
+
+
+def test_service_metadata_has_unique_ports_and_pinned_images():
+    ports = [spec.port for spec in SERVICES.values()]
+    images = [spec.image for spec in SERVICES.values()]
+
+    assert len(ports) == len(set(ports))
+    assert all(not image.endswith(":latest") for image in images)
+
+
+def test_internal_url_uses_container_names():
+    assert internal_url("prowlarr") == "http://prowlarr:9696"
+    assert internal_url("jellyseerr", "/api") == "http://seerr:5055/api"
+    assert internal_url("qbittorrent") == "http://qbittorrent:8080"
+
+
+def test_service_directories_skip_flaresolverr():
+    assert "flaresolverr" not in SERVICE_DIRS
+    assert SERVICE_DIRS["jellyseerr"] == "config/jellyseerr"
+
+
+def test_normalize_services_adds_required_companions():
+    assert normalize_services({"jellyseerr"}) == {
+        "jellyseerr",
+        "jellyfin",
+        "radarr",
+        "sonarr",
+    }
+    assert normalize_services({"flaresolverr"}) == {
+        "flaresolverr",
+        "prowlarr",
+    }
+    assert normalize_services({"radarr"}) == {"radarr"}

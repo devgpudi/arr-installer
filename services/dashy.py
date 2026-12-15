@@ -2,112 +2,68 @@
 import logging
 from pathlib import Path
 
+import yaml
 
-def pre_configure_dashy(base_path: Path, selected_services: set[str], server_ip: str):
-    config_file = base_path / "config/dashy/conf.yml"
+from config import SERVICE_DIRS, SERVICES
+
+
+def pre_configure_dashy(
+    base_path: Path, selected_services: set[str], server_ip: str
+):
+    config_file = base_path / SERVICE_DIRS["dashy"] / "conf.yml"
     config_file.parent.mkdir(parents=True, exist_ok=True)
 
-    sections = []
+    items = [
+        {
+            "title": spec.label,
+            "description": spec.description,
+            "icon": spec.icon,
+            "url": f"http://{server_ip}:{spec.port}",
+            "statusCheck": True,
+        }
+        for key, spec in SERVICES.items()
+        if key in selected_services
+    ]
 
-    # Dashboard section
-    sections.append("""
-pageInfo:
-  title: ARR Stack
-  description: Self-hosted media stack dashboard
-  navLinks:
-  - title: GitHub
-    path: https://github.com/devgpudi/arr-installer
-  - title: Docs
-    path: https://github.com/devgpudi/arr-installer#readme""")
+    document = {
+        "pageInfo": {
+            "title": "ARR Stack",
+            "description": "Self-hosted media stack dashboard",
+            "navLinks": [
+                {
+                    "title": "GitHub",
+                    "path": "https://github.com/devgpudi/arr-installer",
+                },
+                {
+                    "title": "Docs",
+                    "path": "https://github.com/devgpudi/arr-installer#readme",
+                },
+            ],
+        },
+        "appConfig": {
+            "theme": "colorful",
+            "layout": "auto",
+            "iconSize": "medium",
+            "language": "en",
+        },
+        "sections": [
+            {
+                "name": "Media Stack",
+                "icon": "fas fa-server",
+                "items": items,
+            }
+        ],
+    }
 
-    # Apps section
-    sections.append("""
-appConfig:
-  theme: colorful
-  layout: auto
-  iconSize: medium
-  language: en
+    if config_file.exists():
+        backup = config_file.with_name("conf.yml.bak")
+        backup.write_text(
+            config_file.read_text(encoding="utf-8"), encoding="utf-8"
+        )
+        logging.info("Backed up existing Dashy configuration to %s", backup)
 
-sections:
-- name: Media Stack
-  icon: fas fa-server
-  items:""")
-
-    # Add services based on selection
-    items = []
-    if "qbittorrent" in selected_services:
-        items.append(f"""
-  - title: qBittorrent
-    description: Torrent client
-    icon: fas fa-download
-    url: http://{server_ip}:8080
-    statusCheck: true""")
-
-    if "prowlarr" in selected_services:
-        items.append(f"""
-  - title: Prowlarr
-    description: Indexer manager
-    icon: fas fa-search
-    url: http://{server_ip}:9696
-    statusCheck: true""")
-
-    if "radarr" in selected_services:
-        items.append(f"""
-  - title: Radarr
-    description: Movie collection manager
-    icon: fas fa-film
-    url: http://{server_ip}:7878
-    statusCheck: true""")
-
-    if "sonarr" in selected_services:
-        items.append(f"""
-  - title: Sonarr
-    description: TV series collection manager
-    icon: fas fa-tv
-    url: http://{server_ip}:8989
-    statusCheck: true""")
-
-    if "jellyfin" in selected_services:
-        items.append(f"""
-  - title: Jellyfin
-    description: Media server
-    icon: fas fa-play-circle
-    url: http://{server_ip}:8096
-    statusCheck: true""")
-
-    if "jellyseerr" in selected_services:
-        items.append(f"""
-  - title: Jellyseerr
-    description: Request management for Jellyfin
-    icon: fas fa-list
-    url: http://{server_ip}:5055
-    statusCheck: true""")
-
-    if "bazarr" in selected_services:
-        items.append(f"""
-  - title: Bazarr
-    description: Subtitle management
-    icon: fas fa-closed-captioning
-    url: http://{server_ip}:6767
-    statusCheck: true""")
-
-    if "flaresolverr" in selected_services:
-        items.append(f"""
-  - title: FlareSolverr
-    description: Cloudflare bypass for indexers
-    icon: fas fa-shield-alt
-    url: http://{server_ip}:8191
-    statusCheck: true""")
-
-    if "dashy" in selected_services:
-        items.append(f"""
-  - title: Dashy
-    description: Dashboard
-    icon: fas fa-tachometer-alt
-    url: http://{server_ip}:4000
-    statusCheck: true""")
-
-    config_content = "".join(sections) + "".join(items)
-
-    config_file.write_text(config_content)
+    config_file.write_text(
+        yaml.safe_dump(document, sort_keys=False, allow_unicode=True),
+        encoding="utf-8",
+    )
     logging.info("Generated Dashy configuration.")

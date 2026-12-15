@@ -5,6 +5,7 @@ from rich.spinner import Spinner
 from rich.table import Table
 from rich.text import Text
 
+from config import SERVICES, STATUS_ORDER
 from models import InstallConfig
 from status import Status
 
@@ -64,7 +65,7 @@ def render_status(cell):
 
 def render_setup_summary(config: InstallConfig):
     service_list = ", ".join(
-        sorted(service.title() for service in config.selected_services)
+        sorted(SERVICES[service].label for service in config.selected_services)
     )
     summary = Table.grid(padding=(0, 2))
     summary.add_column(style="bold cyan", justify="right")
@@ -94,29 +95,12 @@ def _service_url(config: InstallConfig, port: int) -> str:
 
 def render_next_steps_panel(config: InstallConfig):
     services = config.selected_services
-    lines = []
-    if "dashy" in services:
-        lines.append(f"[bold cyan]Dashboard[/bold cyan]  {_service_url(config, 4000)}")
-    if "prowlarr" in services:
-        lines.append(f"[bold cyan]Prowlarr[/bold cyan]  {_service_url(config, 9696)}")
-    if "radarr" in services:
-        lines.append(f"[bold cyan]Radarr[/bold cyan]  {_service_url(config, 7878)}")
-    if "sonarr" in services:
-        lines.append(f"[bold cyan]Sonarr[/bold cyan]  {_service_url(config, 8989)}")
-    if "jellyfin" in services:
-        lines.append(f"[bold cyan]Jellyfin[/bold cyan]  {_service_url(config, 8096)}")
-    if "jellyseerr" in services:
-        lines.append(f"[bold cyan]Jellyseerr[/bold cyan]  {_service_url(config, 5055)}")
-    if "bazarr" in services:
-        lines.append(f"[bold cyan]Bazarr[/bold cyan]  {_service_url(config, 6767)}")
-    if "qbittorrent" in services:
-        lines.append(
-            f"[bold cyan]qBittorrent[/bold cyan]  {_service_url(config, 8080)}"
-        )
-    if "flaresolverr" in services:
-        lines.append(
-            f"[bold cyan]FlareSolverr[/bold cyan]  {_service_url(config, 8191)}"
-        )
+    lines = [
+        f"[bold cyan]{SERVICES[key].label}[/bold cyan]  "
+        f"{_service_url(config, SERVICES[key].port)}"
+        for key in STATUS_ORDER
+        if key in services
+    ]
 
     if "prowlarr" in services:
         lines.extend(

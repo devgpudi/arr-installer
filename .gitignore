@@ -16,6 +16,8 @@ arr_installer.log*
 .env
 .env.*
 *.env
+install.yml
+*.local.yml
 docker-compose.yml
 docker-compose.yml.bak
 /config/

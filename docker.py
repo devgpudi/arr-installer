@@ -1,15 +1,15 @@
 # Docker operations and compose generation
 import logging
 import re
+import socket
 import subprocess
-import sys
 from pathlib import Path
 
 import questionary
 import yaml
 from rich.markup import escape
 
-from config import SERVICE_DIRS
+from config import SERVICE_DIRS, SERVICES
 from models import InstallConfig
 from ui import Panel, console
 
@@ -34,6 +34,30 @@ def _port(config: InstallConfig, container_port: int, protocol: str = "tcp") -> 
     return f"{host}{container_port}:{container_port}/{protocol}"
 
 
+def _healthcheck(
+    port: int, path: str, allow_auth: bool
+) -> dict:
+    if allow_auth:
+        test = (
+            f"curl -s -o /dev/null -w '%{{http_code}}' "
+            f"http://localhost:{port}{path} | grep -qE '^(200|401|403)$' || exit 1"
+        )
+    else:
+        test = f"curl -fsS http://localhost:{port}{path} >/dev/null || exit 1"
+
+    return {
+        "test": ["CMD-SHELL", test],
+        "interval": "30s",
+        "timeout": "5s",
+        "retries": 5,
+        "start_period": "60s",
+    }
+
+
+def _service_volume(key: str, container_path: str) -> str:
+    return f"./{SERVICE_DIRS[key]}:{container_path}"
+
+
 def _linuxserver(
     image: str,
     container_name: str,
@@ -42,6 +66,8 @@ def _linuxserver(
     ports: list[str],
     extra_environment: dict[str, str] | None = None,
     healthcheck_port: int | None = None,
+    healthcheck_path: str = "/",
+    healthcheck_auth: bool = False,
 ) -> dict:
     environment = {
         "PUID": str(config.puid),
@@ -60,39 +86,28 @@ def _linuxserver(
         "restart": "unless-stopped",
     }
     if healthcheck_port is not None:
-        service["healthcheck"] = {
-            "test": [
-                "CMD-SHELL",
-                f"curl -fsS http://localhost:{healthcheck_port}/ >/dev/null || exit 1",
-            ],
-            "interval": "30s",
-            "timeout": "5s",
-            "retries": 5,
-            "start_period": "60s",
-        }
+        service["healthcheck"] = _healthcheck(
+            healthcheck_port, healthcheck_path, healthcheck_auth
+        )
     return service
 
 
 def _servarr(
-    image: str,
-    container_name: str,
-    port: int,
+    key: str,
     config: InstallConfig,
     extra_volumes: list[str] | None = None,
 ) -> dict:
-    service = _linuxserver(
-        image,
-        container_name,
+    spec = SERVICES[key]
+    return _linuxserver(
+        spec.image,
+        spec.container_name,
         config,
-        [f"./config/{container_name}:/config", *(extra_volumes or [])],
-        [_port(config, port)],
-        healthcheck_port=port,
+        [f"./{SERVICE_DIRS[key]}:/config", *(extra_volumes or [])],
+        [_port(config, spec.port)],
+        healthcheck_port=spec.port,
+        healthcheck_path=spec.healthcheck_path,
+        healthcheck_auth=spec.healthcheck_auth,
     )
-    service["healthcheck"]["test"] = [
-        "CMD-SHELL",
-        f"curl -fsS http://localhost:{port}/ping >/dev/null || exit 1",
-    ]
-    return service
 
 
 def build_compose(config: InstallConfig) -> dict:
@@ -101,105 +116,125 @@ def build_compose(config: InstallConfig) -> dict:
     services: dict[str, dict] = {}
 
     if "qbittorrent" in selected:
+        spec = SERVICES["qbittorrent"]
+        published_ports = [_port(config, spec.port)]
+        for extra_port in spec.extra_ports:
+            published_ports.extend(
+                [
+                    _port(config, extra_port, "tcp"),
+                    _port(config, extra_port, "udp"),
+                ]
+            )
         services["qbittorrent"] = _linuxserver(
-            "lscr.io/linuxserver/qbittorrent:latest",
-            "qbittorrent",
+            spec.image,
+            spec.container_name,
             config,
-            ["./config/qbittorrent:/config", "./data/torrents:/data/torrents"],
             [
-                _port(config, 8080),
-                _port(config, 6881, "tcp"),
-                _port(config, 6881, "udp"),
+                _service_volume("qbittorrent", "/config"),
+                "./data/torrents:/data/torrents",
             ],
-            {"WEBUI_PORT": "8080"},
-            healthcheck_port=8080,
+            published_ports,
+            {
+                "WEBUI_PORT": str(spec.port),
+                "TORRENTING_PORT": str(spec.extra_ports[0]),
+            },
+            healthcheck_port=spec.port,
+            healthcheck_path=spec.healthcheck_path,
+            healthcheck_auth=spec.healthcheck_auth,
         )
 
     if "prowlarr" in selected:
-        services["prowlarr"] = _servarr(
-            "lscr.io/linuxserver/prowlarr:latest", "prowlarr", 9696, config
-        )
+        services["prowlarr"] = _servarr("prowlarr", config)
 
     if "radarr" in selected:
-        services["radarr"] = _servarr(
-            "lscr.io/linuxserver/radarr:latest",
-            "radarr",
-            7878,
-            config,
-            ["./data:/data"],
-        )
+        services["radarr"] = _servarr("radarr", config, ["./data:/data"])
 
     if "sonarr" in selected:
-        services["sonarr"] = _servarr(
-            "lscr.io/linuxserver/sonarr:latest",
-            "sonarr",
-            8989,
-            config,
-            ["./data:/data"],
-        )
+        services["sonarr"] = _servarr("sonarr", config, ["./data:/data"])
 
     if "jellyfin" in selected:
+        spec = SERVICES["jellyfin"]
         services["jellyfin"] = _linuxserver(
-            "lscr.io/linuxserver/jellyfin:latest",
-            "jellyfin",
+            spec.image,
+            spec.container_name,
             config,
-            ["./config/jellyfin:/config", "./data/media:/data/media"],
-            [_port(config, 8096)],
-            healthcheck_port=8096,
+            [
+                _service_volume("jellyfin", "/config"),
+                "./data/media:/data/media",
+            ],
+            [_port(config, spec.port)],
+            healthcheck_port=spec.port,
+            healthcheck_path=spec.healthcheck_path,
         )
-        services["jellyfin"]["healthcheck"]["test"] = [
-            "CMD-SHELL",
-            "curl -fsS http://localhost:8096/health >/dev/null || exit 1",
-        ]
 
     if "jellyseerr" in selected:
-        services["seerr"] = {
-            "image": "ghcr.io/seerr-team/seerr:latest",
-            "container_name": "seerr",
+        spec = SERVICES["jellyseerr"]
+        services[spec.container_name] = {
+            "image": spec.image,
+            "container_name": spec.container_name,
             "init": True,
             "environment": {"LOG_LEVEL": "info", "TZ": config.timezone},
-            "volumes": ["./config/jellyseerr:/app/config"],
-            "ports": [_port(config, 5055)],
+            "volumes": [_service_volume("jellyseerr", "/app/config")],
+            "ports": [_port(config, spec.port)],
             "restart": "unless-stopped",
             "security_opt": ["no-new-privileges:true"],
             "cap_drop": ["ALL"],
         }
 
     if "bazarr" in selected:
+        spec = SERVICES["bazarr"]
         services["bazarr"] = _linuxserver(
-            "lscr.io/linuxserver/bazarr:latest",
-            "bazarr",
+            spec.image,
+            spec.container_name,
             config,
-            ["./config/bazarr:/config", "./data:/data"],
-            [_port(config, 6767)],
-            healthcheck_port=6767,
+            [
+                _service_volume("bazarr", "/config"),
+                "./data:/data",
+            ],
+            [_port(config, spec.port)],
+            healthcheck_port=spec.port,
+            healthcheck_path=spec.healthcheck_path,
         )
 
     if "flaresolverr" in selected:
+        spec = SERVICES["flaresolverr"]
         services["flaresolverr"] = {
-            "image": "flaresolverr/flaresolverr:latest",
-            "container_name": "flaresolverr",
+            "image": spec.image,
+            "container_name": spec.container_name,
             "environment": {
                 "LOG_LEVEL": "info",
                 "LOG_HTML": "false",
                 "CAPTCHA_SOLVER": "none",
                 "TZ": config.timezone,
             },
-            "ports": [_port(config, 8191)],
+            "ports": [_port(config, spec.port)],
             "restart": "unless-stopped",
         }
 
     if "dashy" in selected:
+        spec = SERVICES["dashy"]
         services["dashy"] = {
-            "image": "lissy93/dashy:latest",
-            "container_name": "dashy",
+            "image": spec.image,
+            "container_name": spec.container_name,
             "environment": {"TZ": config.timezone},
-            "volumes": ["./config/dashy/conf.yml:/app/user-data/conf.yml"],
-            "ports": [_port(config, 4000)],
+            "volumes": [
+                f"./{SERVICE_DIRS['dashy']}/conf.yml:/app/user-data/conf.yml"
+            ],
+            "ports": [_port(config, spec.port)],
             "restart": "unless-stopped",
         }
 
     return {"services": services}
+
+
+def render_compose(config: InstallConfig) -> str:
+    """Returns the Compose YAML without writing anything to disk."""
+    return "# Generated by ARR Stack Installer\n" + yaml.safe_dump(
+        build_compose(config),
+        sort_keys=False,
+        default_flow_style=False,
+        width=120,
+    )
 
 
 def create_docker_compose(config: InstallConfig):
@@ -209,14 +244,7 @@ def create_docker_compose(config: InstallConfig):
         backup.write_text(compose_file.read_text(encoding="utf-8"), encoding="utf-8")
         logging.info("Backed up existing docker-compose.yml to %s", backup)
 
-    document = build_compose(config)
-    compose_file.write_text(
-        "# Generated by ARR Stack Installer\n"
-        + yaml.safe_dump(
-            document, sort_keys=False, default_flow_style=False, width=120
-        ),
-        encoding="utf-8",
-    )
+    compose_file.write_text(render_compose(config), encoding="utf-8")
     logging.info("Created docker-compose.yml file successfully.")
     console.print("[green]Docker Compose file created[/green]")
 
@@ -286,6 +314,7 @@ def _containers_publishing_port(port: int) -> list[str]:
             capture_output=True,
             text=True,
             check=True,
+            timeout=15,
         )
         return [name for name in result.stdout.splitlines() if name]
     except Exception as exc:
@@ -293,12 +322,82 @@ def _containers_publishing_port(port: int) -> list[str]:
         return []
 
 
-def _retry_after_conflict(base_path: Path, output: str) -> bool:
+def _port_is_free(host: str, port: int) -> bool:
+    """Checks whether a host port can be bound by a new process."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            sock.bind((host, port))
+        return True
+    except OSError:
+        return False
+
+
+def find_port_conflicts(config: InstallConfig) -> dict[int, list[str]]:
+    """Lists selected service ports used by containers that are not ours."""
+    expected = {
+        SERVICES[key].container_name for key in config.selected_services
+    }
+    host = config.server_ip if config.bind_ip else "0.0.0.0"
+    conflicts: dict[int, list[str]] = {}
+
+    for key in sorted(config.selected_services):
+        spec = SERVICES[key]
+        for port in (spec.port, *spec.extra_ports):
+            names = _containers_publishing_port(port)
+            foreign = [name for name in names if name not in expected]
+            if foreign:
+                conflicts[port] = foreign
+            elif not names and not _port_is_free(host, port):
+                conflicts[port] = []
+
+    return conflicts
+
+
+def check_port_conflicts(config: InstallConfig, interactive: bool = True) -> bool:
+    """Returns True when it is safe to start, asking before ignoring conflicts."""
+    conflicts = find_port_conflicts(config)
+    if not conflicts:
+        return True
+
+    lines = []
+    for port, names in sorted(conflicts.items()):
+        owners = ", ".join(names) if names else "another process"
+        lines.append(f"Port {port} is already in use by: {owners}")
+
+    console.print(
+        Panel(
+            "\n".join(lines),
+            title="Port conflicts",
+            border_style="red",
+        )
+    )
+    if not interactive:
+        console.print(
+            "[bold red]Non-interactive mode: resolve the port conflicts "
+            "and run again.[/bold red]"
+        )
+        return False
+
+    return bool(
+        questionary.confirm(
+            "Some ports are already in use. Continue anyway?",
+            default=False,
+        ).ask()
+    )
+
+
+def _retry_after_conflict(
+    base_path: Path, output: str, interactive: bool = True
+) -> bool:
     container = _conflicting_container(output)
     if container:
         console.print(
-            f"[bold red]Container name conflict:[/bold red] `{escape(container)}` already exists."
+            f"[bold red]Container name conflict:[/bold red] "
+            f"`{escape(container)}` already exists."
         )
+        if not interactive:
+            return False
         if questionary.confirm(
             f"Remove container `{container}` and retry? (Volumes are kept)",
             default=False,
@@ -313,8 +412,11 @@ def _retry_after_conflict(base_path: Path, output: str) -> bool:
             names = _containers_publishing_port(port)
             if names:
                 console.print(
-                    f"[bold red]Port {port} is already used by:[/bold red] {', '.join(names)}"
+                    f"[bold red]Port {port} is already used by:[/bold red] "
+                    f"{', '.join(names)}"
                 )
+                if not interactive:
+                    return False
                 if questionary.confirm(
                     "Stop those containers and retry?", default=False
                 ).ask():
@@ -337,7 +439,7 @@ def _retry_after_conflict(base_path: Path, output: str) -> bool:
     return False
 
 
-def run_docker(base_path: Path):
+def run_docker(base_path: Path, interactive: bool = True):
     console.print(
         Panel.fit("[bold cyan]Launching Containers[/bold cyan]", border_style="cyan")
     )
@@ -349,13 +451,13 @@ def run_docker(base_path: Path):
         capture_output=True,
         text=True,
         check=False,
+        timeout=60,
     )
     if validation.returncode != 0:
         logging.error("Invalid docker-compose.yml: %s", validation.stderr)
-        console.print(
-            f"[bold red]Invalid docker-compose.yml:[/bold red] {escape(validation.stderr.strip())}"
+        raise RuntimeError(
+            f"Invalid docker-compose.yml: {validation.stderr.strip()}"
         )
-        sys.exit(1)
 
     code, output = _run_compose(base_path, ["up", "-d"])
     if code == 0:
@@ -365,7 +467,7 @@ def run_docker(base_path: Path):
     logging.error("Docker Compose up failed with exit code %s.", code)
     logging.error("Output:\n%s", output)
 
-    if _retry_after_conflict(base_path, output):
+    if _retry_after_conflict(base_path, output, interactive):
         code, output = _run_compose(base_path, ["up", "-d"])
         if code == 0:
             console.print("[green]Docker stack is running[/green]")
@@ -373,8 +475,6 @@ def run_docker(base_path: Path):
         logging.error("Docker Compose retry failed with exit code %s.", code)
         logging.error("Retry output:\n%s", output)
 
-    console.print(
-        "[bold red]Docker could not start the stack.[/bold red] "
-        "Check `arr_installer.log` for the full output."
+    raise RuntimeError(
+        "Docker could not start the stack. Check `arr_installer.log` for details."
     )
-    sys.exit(1)

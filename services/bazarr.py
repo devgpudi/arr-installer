@@ -6,21 +6,31 @@ import time
 
 import requests
 
-from config import service_url
+from config import SERVICES, service_url
 from status import Status
 
 
 def wait_for_bazarr_and_get_key() -> str | None:
+    spec = SERVICES["bazarr"]
     logging.info("[Bazarr] Waiting for config.yaml and API key...")
     key = None
     for _ in range(60):
         try:
             output = subprocess.check_output(
-                ["docker", "exec", "bazarr", "cat", "/config/config/config.yaml"],
+                [
+                    "docker",
+                    "exec",
+                    spec.container_name,
+                    "cat",
+                    "/config/config/config.yaml",
+                ],
                 stderr=subprocess.DEVNULL,
                 text=True,
+                timeout=15,
             )
-            match = re.search(r"^\s*apikey:\s*[\"']?([^\"'\s]+)", output, re.MULTILINE)
+            match = re.search(
+                r"^\s*apikey:\s*[\"']?([^\"'\s]+)", output, re.MULTILINE
+            )
             if match:
                 key = match.group(1).strip()
         except Exception:
@@ -29,7 +39,7 @@ def wait_for_bazarr_and_get_key() -> str | None:
         if key:
             try:
                 response = requests.get(
-                    service_url(6767, "/api/system/status"),
+                    service_url(spec.port, "/api/system/status"),
                     headers={"X-API-KEY": key},
                     timeout=3,
                 )
@@ -44,24 +54,25 @@ def wait_for_bazarr_and_get_key() -> str | None:
     return None
 
 
-def boot_and_auth_bazarr(keys: dict, update_fn):
-    display_name = "Bazarr"
-    update_fn(display_name, "api", Status.IN_PROGRESS, "Waiting for API")
+def boot_and_auth_bazarr(keys: dict, update_fn) -> bool:
+    spec = SERVICES["bazarr"]
+    update_fn(spec.label, "api", Status.IN_PROGRESS, "Waiting for API")
     key = wait_for_bazarr_and_get_key()
     if not key:
-        update_fn(display_name, "api", Status.ERROR, "Boot failed")
+        update_fn(spec.label, "api", Status.ERROR, "Boot failed")
         return False
 
     keys["bazarr"] = key
-    update_fn(display_name, "api", Status.SUCCESS, "Online")
-    update_fn(display_name, "auth", Status.INFO, "API key found")
+    update_fn(spec.label, "api", Status.SUCCESS, "Online")
+    update_fn(spec.label, "auth", Status.INFO, "API key found")
     return True
 
 
 def _post_settings(api_key: str, data: list[tuple[str, str]]) -> bool:
+    spec = SERVICES["bazarr"]
     try:
         response = requests.post(
-            service_url(6767, "/api/system/settings"),
+            service_url(spec.port, "/api/system/settings"),
             headers={"X-API-KEY": api_key},
             data=data,
             timeout=15,
@@ -85,6 +96,8 @@ def configure_bazarr(
     sonarr_key: str | None = None,
     radarr_key: str | None = None,
 ) -> tuple[bool, str]:
+    sonarr = SERVICES["sonarr"]
+    radarr = SERVICES["radarr"]
     logging.info("[Bazarr] Linking Sonarr/Radarr...")
     general = [("section", "general")]
     if sonarr_key:
@@ -98,8 +111,8 @@ def configure_bazarr(
         bazarr_key,
         [
             ("section", "sonarr"),
-            ("settings-sonarr-ip", "sonarr"),
-            ("settings-sonarr-port", "8989"),
+            ("settings-sonarr-ip", sonarr.container_name),
+            ("settings-sonarr-port", str(sonarr.port)),
             ("settings-sonarr-apikey", sonarr_key),
             ("settings-sonarr-baseurl", "/"),
         ],
@@ -110,8 +123,8 @@ def configure_bazarr(
         bazarr_key,
         [
             ("section", "radarr"),
-            ("settings-radarr-ip", "radarr"),
-            ("settings-radarr-port", "7878"),
+            ("settings-radarr-ip", radarr.container_name),
+            ("settings-radarr-port", str(radarr.port)),
             ("settings-radarr-apikey", radarr_key),
             ("settings-radarr-baseurl", "/"),
         ],

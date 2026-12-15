@@ -6,37 +6,31 @@ from api import (
     set_servarr_credentials,
     wait_for_app_and_get_key,
 )
+from config import ROOT_FOLDERS, SERVICES
 from status import Status
-
-ROOT_FOLDERS = {
-    "radarr": "/data/media/movies",
-    "sonarr": "/data/media/tv",
-}
 
 
 def boot_and_auth_servarr(
     app_id: str,
-    display_name: str,
-    port: int,
-    version: str,
     keys: dict,
     user: str,
     passwd: str,
     update_fn,
-):
-    update_fn(display_name, "api", Status.IN_PROGRESS, "Waiting for API")
-    key = wait_for_app_and_get_key(app_id, port)
+) -> bool:
+    spec = SERVICES[app_id]
+    update_fn(spec.label, "api", Status.IN_PROGRESS, "Waiting for API")
+    key = wait_for_app_and_get_key(app_id)
     if not key:
-        update_fn(display_name, "api", Status.ERROR, "Boot failed")
+        update_fn(spec.label, "api", Status.ERROR, "Boot failed")
         return False
 
     keys[app_id] = key
-    update_fn(display_name, "api", Status.SUCCESS, "Online")
+    update_fn(spec.label, "api", Status.SUCCESS, "Online")
 
-    update_fn(display_name, "auth", Status.IN_PROGRESS, "Applying credentials")
-    auth_ok, message = set_servarr_credentials(app_id, port, key, user, passwd, version)
+    update_fn(spec.label, "auth", Status.IN_PROGRESS, "Applying credentials")
+    auth_ok, message = set_servarr_credentials(app_id, key, user, passwd)
     update_fn(
-        display_name,
+        spec.label,
         "auth",
         Status.SUCCESS if auth_ok else Status.ERROR,
         "Configured" if auth_ok else f"Failed ({message})",
@@ -44,13 +38,13 @@ def boot_and_auth_servarr(
 
     root_folder = ROOT_FOLDERS.get(app_id)
     if root_folder:
-        root_ok = ensure_servarr_root_folder(app_id, key, port, root_folder)
+        root_ok = ensure_servarr_root_folder(app_id, key, root_folder)
         if not root_ok:
             logging.warning(
                 "[%s] Root folder could not be created: %s", app_id, root_folder
             )
-            update_fn(display_name, "link", Status.WARNING, "Root folder missing")
+            update_fn(spec.label, "link", Status.WARNING, "Root folder missing")
         else:
-            update_fn(display_name, "link", Status.INFO, "Root folder ready")
+            update_fn(spec.label, "link", Status.INFO, "Root folder ready")
 
-    return True
+    return auth_ok

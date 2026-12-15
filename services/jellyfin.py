@@ -4,31 +4,44 @@ import time
 
 import requests
 
-from config import service_url
+from config import MEDIA_PATHS, SERVICES, service_url
 from status import Status
 
 
-def create_jellyfin_default_libraries(username: str, password: str):
+def create_jellyfin_default_libraries(username: str, password: str) -> bool:
+    spec = SERVICES["jellyfin"]
     auth_headers = {
         "Content-Type": "application/json",
-        "X-Emby-Authorization": 'MediaBrowser Client="ARR Installer", Device="ARR Installer", DeviceId="arr-installer", Version="1.0.0"',
+        "X-Emby-Authorization": (
+            'MediaBrowser Client="ARR Installer", Device="ARR Installer", '
+            'DeviceId="arr-installer", Version="1.0.0"'
+        ),
     }
     desired_libraries = [
-        {"name": "Movies", "collection_type": "movies", "path": "/data/media/movies"},
-        {"name": "TV Shows", "collection_type": "tvshows", "path": "/data/media/tv"},
+        {
+            "name": "Movies",
+            "collection_type": "movies",
+            "path": MEDIA_PATHS["movies"],
+        },
+        {
+            "name": "TV Shows",
+            "collection_type": "tvshows",
+            "path": MEDIA_PATHS["tv"],
+        },
     ]
 
     logging.info("[Jellyfin] Ensuring default libraries exist...")
     try:
         auth_res = requests.post(
-            service_url(8096, "/Users/AuthenticateByName"),
+            service_url(spec.port, "/Users/AuthenticateByName"),
             headers=auth_headers,
             json={"Username": username, "Pw": password},
             timeout=10,
         )
         if auth_res.status_code != 200:
             logging.error(
-                f"[Jellyfin] Failed to authenticate to create libraries. HTTP {auth_res.status_code}"
+                "[Jellyfin] Failed to authenticate to create libraries. HTTP %s",
+                auth_res.status_code,
             )
             return False
 
@@ -44,7 +57,7 @@ def create_jellyfin_default_libraries(username: str, password: str):
         existing_paths = set()
         try:
             existing_res = requests.get(
-                service_url(8096, "/Library/VirtualFolders"),
+                service_url(spec.port, "/Library/VirtualFolders"),
                 headers=headers,
                 timeout=10,
             )
@@ -56,16 +69,20 @@ def create_jellyfin_default_libraries(username: str, password: str):
                         existing_paths.add(location)
         except Exception:
             logging.warning(
-                "[Jellyfin] Could not enumerate existing virtual folders before creation."
+                "[Jellyfin] Could not enumerate existing virtual folders "
+                "before creation."
             )
 
         created_any = False
         for library in desired_libraries:
-            if library["name"] in existing_names or library["path"] in existing_paths:
+            if (
+                library["name"] in existing_names
+                or library["path"] in existing_paths
+            ):
                 continue
 
             create_res = requests.post(
-                service_url(8096, "/Library/VirtualFolders"),
+                service_url(spec.port, "/Library/VirtualFolders"),
                 headers=headers,
                 params={
                     "name": library["name"],
@@ -77,12 +94,17 @@ def create_jellyfin_default_libraries(username: str, password: str):
             )
             if create_res.status_code not in (200, 204):
                 logging.error(
-                    f"[Jellyfin] Failed creating library {library['name']}. HTTP {create_res.status_code}: {create_res.text}"
+                    "[Jellyfin] Failed creating library %s. HTTP %s: %s",
+                    library["name"],
+                    create_res.status_code,
+                    create_res.text,
                 )
                 return False
 
             logging.info(
-                f"[Jellyfin] Created library {library['name']} at {library['path']}."
+                "[Jellyfin] Created library %s at %s.",
+                library["name"],
+                library["path"],
             )
             created_any = True
 
@@ -94,22 +116,27 @@ def create_jellyfin_default_libraries(username: str, password: str):
         return False
 
 
-def get_jellyfin_libraries(username: str, password: str):
+def get_jellyfin_libraries(username: str, password: str) -> list[str]:
+    spec = SERVICES["jellyfin"]
     auth_headers = {
         "Content-Type": "application/json",
-        "X-Emby-Authorization": 'MediaBrowser Client="ARR Installer", Device="ARR Installer", DeviceId="arr-installer", Version="1.0.0"',
+        "X-Emby-Authorization": (
+            'MediaBrowser Client="ARR Installer", Device="ARR Installer", '
+            'DeviceId="arr-installer", Version="1.0.0"'
+        ),
     }
     logging.info("[Jellyfin] Connecting to fetch libraries for Jellyseerr...")
     try:
         auth_res = requests.post(
-            service_url(8096, "/Users/AuthenticateByName"),
+            service_url(spec.port, "/Users/AuthenticateByName"),
             headers=auth_headers,
             json={"Username": username, "Pw": password},
             timeout=10,
         )
         if auth_res.status_code != 200:
             logging.error(
-                f"[Jellyfin] Failed to authenticate to get libraries. HTTP {auth_res.status_code}"
+                "[Jellyfin] Failed to authenticate to get libraries. HTTP %s",
+                auth_res.status_code,
             )
             return []
 
@@ -118,13 +145,14 @@ def get_jellyfin_libraries(username: str, password: str):
         token = auth_data.get("AccessToken")
 
         views_res = requests.get(
-            service_url(8096, f"/Users/{user_id}/Views"),
+            service_url(spec.port, f"/Users/{user_id}/Views"),
             headers={"X-Emby-Token": token},
             timeout=10,
         )
         if views_res.status_code != 200:
             logging.error(
-                f"[Jellyfin] Failed to fetch Views. HTTP {views_res.status_code}"
+                "[Jellyfin] Failed to fetch Views. HTTP %s",
+                views_res.status_code,
             )
             return []
 
@@ -133,24 +161,25 @@ def get_jellyfin_libraries(username: str, password: str):
             for item in views_res.json().get("Items", [])
             if item.get("CollectionType") in {"movies", "tvshows"}
         ]
-        logging.info(f"[Jellyfin] Found libraries: {libraries}")
+        logging.info("[Jellyfin] Found libraries: %s", libraries)
         return libraries
     except Exception:
         logging.exception("[Jellyfin] Exception fetching libraries.")
         return []
 
 
-def boot_and_auth_jellyfin(user: str, passwd: str, update_fn):
-    app_name = "Jellyfin"
+def boot_and_auth_jellyfin(user: str, passwd: str, update_fn) -> bool:
+    spec = SERVICES["jellyfin"]
+    app_name = spec.label
     update_fn(app_name, "api", Status.IN_PROGRESS, "Waiting for API")
 
     ready = False
-    logging.info(f"[{app_name}] Waiting for system initialization...")
+    logging.info("[%s] Waiting for system initialization...", app_name)
     for _ in range(45):
         try:
             if (
                 requests.get(
-                    service_url(8096, "/System/Info/Public"), timeout=2
+                    service_url(spec.port, "/System/Info/Public"), timeout=2
                 ).status_code
                 == 200
             ):
@@ -161,7 +190,7 @@ def boot_and_auth_jellyfin(user: str, passwd: str, update_fn):
         time.sleep(2)
 
     if not ready:
-        logging.error(f"[{app_name}] Timed out waiting for API boot.")
+        logging.error("[%s] Timed out waiting for API boot.", app_name)
         update_fn(app_name, "api", Status.ERROR, "Boot failed")
         return False
 
@@ -169,16 +198,21 @@ def boot_and_auth_jellyfin(user: str, passwd: str, update_fn):
     update_fn(app_name, "auth", Status.IN_PROGRESS, "Running setup")
 
     try:
-        info = requests.get(service_url(8096, "/System/Info/Public"), timeout=5).json()
+        info = requests.get(
+            service_url(spec.port, "/System/Info/Public"), timeout=5
+        ).json()
         if not info.get("StartupWizardCompleted"):
-            logging.info(f"[{app_name}] Waiting for Startup Wizard to become ready...")
+            logging.info(
+                "[%s] Waiting for Startup Wizard to become ready...", app_name
+            )
             wizard_ready = False
             last_status = None
             last_error = None
             for _ in range(60):
                 try:
                     probe = requests.get(
-                        service_url(8096, "/Startup/Configuration"), timeout=3
+                        service_url(spec.port, "/Startup/Configuration"),
+                        timeout=3,
                     )
                     last_status = probe.status_code
                     if probe.status_code == 200:
@@ -190,16 +224,21 @@ def boot_and_auth_jellyfin(user: str, passwd: str, update_fn):
 
             if not wizard_ready:
                 logging.error(
-                    f"[{app_name}] Wizard API never became ready. Last status={last_status} Last error={last_error}"
+                    "[%s] Wizard API never became ready. "
+                    "Last status=%s Last error=%s",
+                    app_name,
+                    last_status,
+                    last_error,
                 )
                 update_fn(app_name, "auth", Status.ERROR, "Wizard timeout")
                 return False
 
             logging.info(
-                f"[{app_name}] Bypassing Startup Wizard and creating Admin User..."
+                "[%s] Bypassing Startup Wizard and creating Admin User...",
+                app_name,
             )
             conf_res = requests.post(
-                service_url(8096, "/Startup/Configuration"),
+                service_url(spec.port, "/Startup/Configuration"),
                 json={
                     "UICulture": "en-US",
                     "MetadataCountryCode": "US",
@@ -209,49 +248,66 @@ def boot_and_auth_jellyfin(user: str, passwd: str, update_fn):
             )
             if conf_res.status_code not in (200, 204):
                 logging.error(
-                    f"[{app_name}] Startup/Configuration failed: {conf_res.status_code}"
+                    "[%s] Startup/Configuration failed: %s",
+                    app_name,
+                    conf_res.status_code,
                 )
                 update_fn(app_name, "auth", Status.ERROR, "Config step failed")
                 return False
             time.sleep(2)
 
-            # Jellyfin Quirk: A GET request to /Startup/User MUST be called before POSTing, or else it throws a 500 error.
+            # Jellyfin quirk: GET /Startup/User must be called before POSTing,
+            # otherwise the server may return HTTP 500.
             try:
-                requests.get(service_url(8096, "/Startup/User"), timeout=5)
+                requests.get(service_url(spec.port, "/Startup/User"), timeout=5)
             except Exception as e:
-                logging.warning(f"[{app_name}] GET /Startup/User failed: {e}")
+                logging.warning("[%s] GET /Startup/User failed: %s", app_name, e)
 
             res1 = requests.post(
-                service_url(8096, "/Startup/User"),
+                service_url(spec.port, "/Startup/User"),
                 json={"Name": user, "Password": passwd},
                 timeout=5,
             )
             res2 = requests.post(
-                service_url(8096, "/Startup/Complete"), json={}, timeout=5
+                service_url(spec.port, "/Startup/Complete"), json={}, timeout=5
             )
 
             if res1.status_code in (200, 204) and res2.status_code in (200, 204):
-                logging.info(f"[{app_name}] Setup Complete successful.")
-                create_jellyfin_default_libraries(user, passwd)
+                logging.info("[%s] Setup Complete successful.", app_name)
+                if not create_jellyfin_default_libraries(user, passwd):
+                    logging.warning(
+                        "[%s] Default libraries could not be created yet.",
+                        app_name,
+                    )
                 update_fn(app_name, "auth", Status.SUCCESS, "Configured")
                 return True
-            else:
-                logging.error(
-                    f"[{app_name}] Failed wizard completion. Res1: {res1.status_code}, Res2: {res2.status_code}"
-                )
-                update_fn(
-                    app_name,
-                    "auth",
-                    Status.ERROR,
-                    f"HTTP {res1.status_code}|{res2.status_code}",
-                )
-                return False
-        else:
-            logging.info(f"[{app_name}] StartupWizard already completed.")
-            create_jellyfin_default_libraries(user, passwd)
+
+            logging.error(
+                "[%s] Failed wizard completion. Res1: %s, Res2: %s",
+                app_name,
+                res1.status_code,
+                res2.status_code,
+            )
+            update_fn(
+                app_name,
+                "auth",
+                Status.ERROR,
+                f"HTTP {res1.status_code}|{res2.status_code}",
+            )
+            return False
+
+        logging.info("[%s] StartupWizard already completed.", app_name)
+        if create_jellyfin_default_libraries(user, passwd):
             update_fn(app_name, "auth", Status.SUCCESS, "Already configured")
-            return True
+        else:
+            update_fn(
+                app_name,
+                "auth",
+                Status.WARNING,
+                "Check admin password",
+            )
+        return True
     except Exception:
-        logging.exception(f"[{app_name}] Exception during Jellyfin boot/auth.")
+        logging.exception("[%s] Exception during Jellyfin boot/auth.", app_name)
         update_fn(app_name, "auth", Status.ERROR, "Request error")
         return False

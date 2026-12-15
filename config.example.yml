@@ -1,0 +1,34 @@
+# Exemplo de configuração para instalação não interativa.
+# Copie para install.yml, ajuste os valores e execute:
+#   uv run main.py --config install.yml
+#
+# No Windows, use um caminho como:
+#   install_path: "C:\\Server"
+install_path: /opt/server
+
+timezone: America/Sao_Paulo
+
+services:
+  - qbittorrent
+  - prowlarr
+  - radarr
+  - sonarr
+  - jellyfin
+  - jellyseerr
+  - bazarr
+  - flaresolverr
+  - dashy
+
+admin_user: admin
+admin_pass: "troque-esta-senha"
+admin_email: admin@example.com
+
+# IP usado nos links dos serviços (Dashy, Jellyseerr e resumo final).
+server_ip: 192.168.1.10
+
+# true publica as portas apenas no IP acima. Use false no Docker Desktop.
+bind_ip: false
+
+# Opcional: IDs de usuário/grupo usados pelas imagens LinuxServer.
+# puid: 1000
+# pgid: 1000

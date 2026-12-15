@@ -3,17 +3,37 @@ import ipaddress
 import os
 import re
 import sys
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo, available_timezones
 
 import questionary
+import yaml
 from rich.panel import Panel
 
-from config import DEFAULT_INSTALL_PATH, SERVICE_CHOICES
+from config import (
+    DEFAULT_INSTALL_PATH,
+    SERVICE_CHOICES,
+    SERVICES,
+    normalize_services,
+)
 from models import InstallConfig
 from ui import console, render_setup_summary
 from utils import get_lan_ip, get_puid_pgid, host_ip_addresses
+
+EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+CONFIG_FILE_KEYS = {
+    "install_path",
+    "timezone",
+    "services",
+    "admin_user",
+    "admin_pass",
+    "admin_email",
+    "server_ip",
+    "bind_ip",
+    "puid",
+    "pgid",
+}
 
 
 def get_timezone_choices():
@@ -23,10 +43,12 @@ def get_timezone_choices():
         for zone in available_timezones():
             try:
                 z = ZoneInfo(zone)
-                offset = now.astimezone(z).strftime("%z")
-                pretty_offset = f"UTC{offset[:3]}:{offset[3:]}"
-                display_name = f"({pretty_offset}) {zone}"
-                choices.append((offset, display_name, zone))
+                offset = now.astimezone(z).utcoffset() or timedelta(0)
+                minutes = int(offset.total_seconds() // 60)
+                sign = "+" if minutes >= 0 else "-"
+                hours, mins = divmod(abs(minutes), 60)
+                display_name = f"(UTC{sign}{hours:02d}:{mins:02d}) {zone}"
+                choices.append((minutes, display_name, zone))
             except Exception:
                 continue
     except Exception:
@@ -43,11 +65,26 @@ def get_timezone_choices():
             "UTC",
         ]
         for zone in fallback_zones:
-            choices.append(("+0000", zone, zone))
+            choices.append((0, f"(UTC+00:00) {zone}", zone))
 
-    choices.sort(key=lambda item: item[2])
-    choices.sort(key=lambda item: item[0])
-    return [questionary.Choice(title=choice[1], value=choice[2]) for choice in choices]
+    choices.sort(key=lambda item: (item[0], item[2]))
+    return [questionary.Choice(title=item[1], value=item[2]) for item in choices]
+
+
+def detect_timezone() -> str | None:
+    """Returns the host timezone when it can be detected reliably."""
+    env_tz = os.environ.get("TZ")
+    if env_tz and env_tz in available_timezones():
+        return env_tz
+
+    try:
+        etc_timezone = Path("/etc/timezone").read_text(encoding="utf-8").strip()
+        if etc_timezone in available_timezones():
+            return etc_timezone
+    except OSError:
+        pass
+
+    return None
 
 
 def _validate_ipv4(value: str):
@@ -56,6 +93,60 @@ def _validate_ipv4(value: str):
     except ValueError:
         return "Enter a valid IPv4 address, for example 192.168.1.10."
     return True
+
+
+def parse_ipv4(value: str) -> str:
+    try:
+        return str(ipaddress.IPv4Address(value.strip()))
+    except ValueError as exc:
+        raise ValueError(f"Invalid IPv4 address: {value}") from exc
+
+
+def validate_install_path(raw: str, create: bool = True) -> Path:
+    if not raw or not raw.strip():
+        raise ValueError("Please enter an install path.")
+
+    path = Path(os.path.expandvars(raw.strip())).expanduser()
+    try:
+        path = path.resolve()
+    except OSError:
+        path = path.absolute()
+
+    if path.exists() and not path.is_dir():
+        raise ValueError(f"{path} exists and is not a directory.")
+
+    if not create:
+        return path
+
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+        probe = path / ".arr_installer_write_test"
+        probe.write_text("ok", encoding="utf-8")
+        probe.unlink()
+    except OSError as exc:
+        raise ValueError(f"Cannot write to {path}: {exc}") from exc
+
+    return path
+
+
+def validate_username(value: str) -> str:
+    if not value or not value.strip() or "\n" in value:
+        raise ValueError("Enter a username.")
+    return value.strip()
+
+
+def validate_password(value: str) -> str:
+    if not value:
+        raise ValueError("The password cannot be empty.")
+    if len(value) < 8:
+        raise ValueError("Use at least 8 characters.")
+    return value
+
+
+def validate_email(value: str) -> str:
+    if not value or not EMAIL_PATTERN.match(value):
+        raise ValueError("Enter a valid email address.")
+    return value
 
 
 def prompt_server_ip() -> str:
@@ -93,45 +184,24 @@ def prompt_bind_ip(server_ip: str) -> bool:
     return bool(binding)
 
 
-def prompt_install_path() -> Path:
+def prompt_install_path(create: bool = True) -> Path:
     while True:
         raw = questionary.text(
             "Where do you want to install the server?", default=DEFAULT_INSTALL_PATH
         ).ask()
-        if not raw or not raw.strip():
-            console.print("[yellow]Please enter an install path.[/yellow]")
-            continue
-
-        path = Path(os.path.expandvars(raw.strip())).expanduser()
         try:
-            path = path.resolve()
-        except OSError:
-            path = path.absolute()
-
-        if path.exists() and not path.is_dir():
-            console.print(f"[red]{path} exists and is not a directory.[/red]")
-            continue
-
-        try:
-            path.mkdir(parents=True, exist_ok=True)
-            probe = path / ".arr_installer_write_test"
-            probe.write_text("ok", encoding="utf-8")
-            probe.unlink()
-        except OSError as exc:
-            console.print(f"[red]Cannot write to {path}: {exc}[/red]")
-            continue
-
-        return path
+            return validate_install_path(raw or "", create=create)
+        except ValueError as exc:
+            console.print(f"[red]{exc}[/red]")
 
 
 def prompt_confirmed_password():
     while True:
         password = questionary.password("Admin Password:").ask()
-        if not password:
-            console.print("[yellow]The password cannot be empty.[/yellow]")
-            continue
-        if len(password) < 8:
-            console.print("[yellow]Use at least 8 characters.[/yellow]")
+        try:
+            password = validate_password(password or "")
+        except ValueError as exc:
+            console.print(f"[yellow]{exc}[/yellow]")
             continue
 
         password_confirmation = questionary.password("Confirm Admin Password:").ask()
@@ -150,23 +220,109 @@ def prompt_confirmed_password():
 def prompt_admin_user() -> str:
     while True:
         user = questionary.text("Admin Username:").ask()
-        if user and user.strip() and "\n" not in user:
-            return user.strip()
-        console.print("[yellow]Enter a username.[/yellow]")
+        try:
+            return validate_username(user or "")
+        except ValueError as exc:
+            console.print(f"[yellow]{exc}[/yellow]")
 
 
 def prompt_admin_email() -> str:
-    email_pattern = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
     while True:
         email = questionary.text(
             "Admin Email (used by Jellyseerr/Dashy):", default="admin@example.com"
         ).ask()
-        if email and email_pattern.match(email):
-            return email
-        console.print("[yellow]Enter a valid email address.[/yellow]")
+        try:
+            return validate_email(email or "")
+        except ValueError as exc:
+            console.print(f"[yellow]{exc}[/yellow]")
 
 
-def get_user_input() -> InstallConfig:
+def load_install_config(
+    config_file: Path, create_path: bool = True
+) -> InstallConfig:
+    """Loads and validates a non-interactive YAML installation file."""
+    try:
+        raw = config_file.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise ValueError(f"Could not read {config_file}: {exc}") from exc
+
+    try:
+        data = yaml.safe_load(raw)
+    except yaml.YAMLError as exc:
+        raise ValueError(f"Invalid YAML in {config_file}: {exc}") from exc
+
+    if not isinstance(data, dict):
+        raise ValueError("The config file must contain a YAML mapping.")
+
+    unknown = sorted(str(key) for key in set(data) - CONFIG_FILE_KEYS)
+    if unknown:
+        raise ValueError(f"Unknown config keys: {', '.join(unknown)}")
+
+    for required in ("install_path", "timezone", "services", "admin_user", "admin_pass"):
+        if required not in data or data[required] in (None, "", []):
+            raise ValueError(f"Missing required config key: {required}")
+
+    raw_path = Path(
+        os.path.expandvars(str(data["install_path"]))
+    ).expanduser()
+    if not raw_path.is_absolute():
+        raw_path = config_file.resolve().parent / raw_path
+    install_path = validate_install_path(str(raw_path), create=create_path)
+
+    timezone = str(data["timezone"]).strip()
+    try:
+        ZoneInfo(timezone)
+    except Exception as exc:
+        raise ValueError(f"Invalid timezone: {timezone}") from exc
+
+    services_data = data["services"]
+    if not isinstance(services_data, list) or not services_data:
+        raise ValueError("services must be a non-empty list.")
+
+    selected: set[str] = set()
+    for service in services_data:
+        if not isinstance(service, str) or service not in SERVICES:
+            raise ValueError(f"Unknown service: {service!r}")
+        selected.add(service)
+    selected = normalize_services(selected)
+
+    admin_user = validate_username(str(data["admin_user"]))
+    admin_pass = validate_password(str(data["admin_pass"]))
+    admin_email = validate_email(str(data.get("admin_email") or "admin@example.com"))
+    server_ip = parse_ipv4(str(data.get("server_ip") or get_lan_ip()))
+
+    bind_ip = data.get("bind_ip", False)
+    if not isinstance(bind_ip, bool):
+        raise ValueError("bind_ip must be true or false.")
+    if bind_ip and server_ip not in host_ip_addresses():
+        raise ValueError(
+            f"bind_ip is true, but {server_ip} is not assigned to this machine."
+        )
+
+    default_puid, default_pgid = get_puid_pgid()
+    try:
+        puid = int(data.get("puid", default_puid))
+        pgid = int(data.get("pgid", default_pgid))
+    except (TypeError, ValueError) as exc:
+        raise ValueError("puid and pgid must be integers.") from exc
+    if puid <= 0 or pgid <= 0:
+        raise ValueError("puid and pgid must be positive integers.")
+
+    return InstallConfig(
+        install_path=install_path,
+        timezone=timezone,
+        selected_services=selected,
+        admin_user=admin_user,
+        admin_pass=admin_pass,
+        admin_email=admin_email,
+        server_ip=server_ip,
+        bind_ip=bind_ip,
+        puid=puid,
+        pgid=pgid,
+    )
+
+
+def get_user_input(dry_run: bool = False) -> InstallConfig:
     console.print(
         Panel.fit(
             "[bold cyan]ARR Stack Installer[/bold cyan]\n"
@@ -177,13 +333,19 @@ def get_user_input() -> InstallConfig:
     )
     console.print("[dim]Detailed logs are being written to arr_installer.log[/dim]\n")
 
-    install_path = prompt_install_path()
+    install_path = prompt_install_path(create=not dry_run)
 
     tz_choices = get_timezone_choices()
+    local_tz = detect_timezone()
     default_tz = next(
-        (choice for choice in tz_choices if "Sao_Paulo" in choice.value),
-        tz_choices[0],
+        (choice for choice in tz_choices if choice.value == local_tz),
+        None,
     )
+    if default_tz is None:
+        default_tz = next(
+            (choice for choice in tz_choices if "Sao_Paulo" in str(choice.value)),
+            tz_choices[0],
+        )
     timezone = questionary.select(
         "Select your Timezone:",
         choices=tz_choices,
@@ -208,11 +370,7 @@ def get_user_input() -> InstallConfig:
         ).ask()
         or []
     )
-
-    if "jellyseerr" in selected_services:
-        selected_services.update({"jellyfin", "radarr", "sonarr"})
-    if "flaresolverr" in selected_services:
-        selected_services.add("prowlarr")
+    selected_services = normalize_services(selected_services)
 
     console.print(
         Panel.fit(

@@ -3,6 +3,27 @@ import logging
 import os
 import socket
 
+_SECRETS: set[str] = set()
+
+
+def register_secret(value: str) -> None:
+    """Registers a value that must never appear in log output."""
+    if value:
+        _SECRETS.add(value)
+
+
+class SecretFilter(logging.Filter):
+    """Replaces registered secrets in formatted log records."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        message = record.getMessage()
+        for secret in _SECRETS:
+            if secret in message:
+                message = message.replace(secret, "***")
+        record.msg = message
+        record.args = ()
+        return True
+
 
 def get_lan_ip() -> str:
     """Detects the primary LAN IP address of the host machine."""
