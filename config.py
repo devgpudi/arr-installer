@@ -86,6 +86,16 @@ SERVICES: dict[str, ServiceSpec] = {
         healthcheck_path="/ping",
         api_version="v1",
     ),
+    "jackett": ServiceSpec(
+        key="jackett",
+        label="Jackett",
+        description="Optional Torznab indexer proxy",
+        port=9117,
+        image="lscr.io/linuxserver/jackett:0.25.164",
+        icon="fas fa-search-plus",
+        api_version="v2.0",
+        checked=False,
+    ),
     "radarr": ServiceSpec(
         key="radarr",
         label="Radarr",
@@ -165,6 +175,7 @@ def internal_url(key: str, path: str = "") -> str:
 STATUS_ORDER = (
     "dashy",
     "prowlarr",
+    "jackett",
     "radarr",
     "sonarr",
     "jellyfin",

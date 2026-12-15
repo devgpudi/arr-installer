@@ -111,6 +111,11 @@ def render_next_steps_panel(config: InstallConfig):
                 "[bold yellow]Manual step:[/bold yellow] Add your indexers in Prowlarr.",
             ]
         )
+    if "jackett" in services:
+        lines.append(
+            "[bold yellow]Manual step:[/bold yellow] Add trackers in Jackett and "
+            "link their Torznab feeds to Prowlarr or Radarr/Sonarr."
+        )
     if "bazarr" in services:
         lines.append(
             "[bold yellow]Manual step:[/bold yellow] Configure subtitle providers in Bazarr."

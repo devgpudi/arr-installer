@@ -152,6 +152,21 @@ def build_compose(config: InstallConfig) -> dict:
     if "prowlarr" in selected:
         services["prowlarr"] = _servarr("prowlarr", config)
 
+    if "jackett" in selected:
+        spec = SERVICES["jackett"]
+        # Jackett only needs /config; /downloads is an optional blackhole.
+        services["jackett"] = _linuxserver(
+            spec.image,
+            spec.container_name,
+            config,
+            [_service_volume("jackett", "/config")],
+            [_port(config, spec.port, spec.internal_port)],
+            extra_environment={"AUTO_UPDATE": "false"},
+            healthcheck_port=spec.internal_port,
+            healthcheck_path=spec.healthcheck_path,
+            healthcheck_auth=spec.healthcheck_auth,
+        )
+
     if "radarr" in selected:
         services["radarr"] = _servarr("radarr", config, ["./data:/data"])
 

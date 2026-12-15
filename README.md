@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/devgpudi/arr-installer/actions/workflows/ci.yml/badge.svg)](https://github.com/devgpudi/arr-installer/actions/workflows/ci.yml)
 
-Instalador em Python para montar uma stack de mídia auto-hospedada com Docker Compose. Além de gerar os containers, ele espera o primeiro boot, extrai API keys, aplica credenciais compartilhadas, conecta Prowlarr, Radarr, Sonarr, Bazarr, qBittorrent, Jellyfin, Jellyseerr e Dashy.
+Instalador em Python para montar uma stack de mídia auto-hospedada com Docker Compose. Além de gerar os containers, ele espera o primeiro boot, extrai API keys, aplica credenciais compartilhadas, conecta Prowlarr, Radarr, Sonarr, Bazarr, qBittorrent, Jellyfin, Jellyseerr e Dashy. O Jackett é opcional e pode ser instalado como proxy Torznab ao lado do Prowlarr.
 
 ## Sumário
 
@@ -12,6 +12,7 @@ Instalador em Python para montar uma stack de mídia auto-hospedada com Docker C
 - [Instalação](#instalação)
 - [Uso interativo](#uso-interativo)
 - [Dashboard Dashy](#dashboard-dashy)
+- [Jackett (opcional)](#jackett-opcional)
 - [Uso não interativo com YAML](#uso-não-interativo-com-yaml)
 - [Dry-run e geração sem Docker](#dry-run-e-geração-sem-docker)
 - [Portas e versões das imagens](#portas-e-versões-das-imagens)
@@ -30,6 +31,7 @@ Instalador em Python para montar uma stack de mídia auto-hospedada com Docker C
 | --- | --- |
 | **qBittorrent** | Cliente de torrent com autenticação na WebUI |
 | **Prowlarr** | Gerenciador de indexadores |
+| **Jackett** | Proxy de indexadores Torznab opcional (desmarcado por padrão) |
 | **Radarr** | Gerenciador de filmes |
 | **Sonarr** | Gerenciador de séries |
 | **Jellyfin** | Servidor de mídia |
@@ -46,6 +48,7 @@ Instalador em Python para montar uma stack de mídia auto-hospedada com Docker C
 - Credenciais administrativas compartilhadas entre Jellyfin, Servarr, qBittorrent e download clients
 - Extração automática de API keys e espera pelo primeiro boot
 - Vinculação automática de Prowlarr com Sonarr/Radarr e FlareSolverr
+- Jackett opcional, com configuração persistente e integração manual via Torznab
 - Criação automática das pastas raiz do Radarr/Sonarr
 - Configuração automática do Bazarr e do cliente qBittorrent
 - Bootstrap do Jellyseerr com Jellyfin, Radarr e Sonarr
@@ -112,13 +115,14 @@ uv run main.py --help
 - Você pode publicar as portas somente no IP escolhido.
 - Selecionar `Jellyseerr` também habilita `Jellyfin`, `Radarr` e `Sonarr`.
 - Selecionar `FlareSolverr` também habilita `Prowlarr`.
+- O `Jackett` é opcional e aparece desmarcado por padrão; ele não força a instalação do Prowlarr.
 - Se `Dashy` estiver selecionado, você pode informar cidade e chave do OpenWeatherMap para habilitar o widget de clima (opcional).
 - O instalador pede um usuário, uma senha e um e-mail administrativos.
 - As mesmas credenciais são usadas no qBittorrent e nos download clients dos serviços Arr.
 
 ### IP do servidor e bind de portas
 
-O IP escolhido é usado nos links do Dashy, nas URLs externas do Jellyseerr, na tabela de status e no resumo final. O tráfego entre containers continua usando os nomes internos do Compose (`prowlarr`, `radarr`, `sonarr`, `jellyfin`, `qbittorrent`, `seerr`).
+O IP escolhido é usado nos links do Dashy, nas URLs externas do Jellyseerr, na tabela de status e no resumo final. O tráfego entre containers continua usando os nomes internos do Compose (`prowlarr`, `jackett`, `radarr`, `sonarr`, `jellyfin`, `qbittorrent`, `seerr`).
 
 Com bind habilitado, o Compose publica portas como `192.168.1.10:8080:8080`. O próprio instalador também passa a usar esse IP nas chamadas de API.
 
@@ -134,9 +138,24 @@ O `conf.yml` gerado usa:
 - Widget nativo de **busca** com DuckDuckGo, Google e YouTube, além da busca global do Dashy (`Enter` pesquisa no DuckDuckGo; bangs como `/g` e `/y` continuam disponíveis).
 - Widget nativo de **clima** via OpenWeatherMap quando `weather_city` e `weather_api_key` são informados.
 
+Quando o Jackett é selecionado, ele aparece na seção **Downloads** junto com Prowlarr, qBittorrent e FlareSolverr.
+
 O widget de clima precisa de uma chave gratuita do [OpenWeatherMap](https://openweathermap.org/api). Sem cidade e chave, o widget é omitido e o restante do dashboard funciona normalmente.
 
 A chave não é gravada no `conf.yml`: o arquivo referencia a variável `DASHY_WEATHER_API_KEY`, que o Dashy resolve no servidor via proxy. A chave fica no `docker-compose.yml` como variável de ambiente do container e no `install.yml`, portanto restrinja as permissões desses arquivos.
+
+## Jackett (opcional)
+
+O Jackett é um proxy de indexadores Torznab e pode ser instalado junto com o Prowlarr. Ele vem desmarcado no modo interativo e não faz parte da seleção padrão do exemplo YAML. O Prowlarr continua sendo o ponto central de sincronização; o Jackett entra como uma fonte Torznab adicional.
+
+- No modo interativo, marque **Jackett** na lista de serviços.
+- No modo YAML, adicione `- jackett` à lista `services`.
+- Acesse `http://<IP-do-servidor>:9117` e cadastre seus trackers no Jackett.
+- Para integrar ao Prowlarr, adicione cada indexer do Jackett como **Generic Torznab** no Prowlarr. Use a URL interna `http://jackett:9117/api/v2.0/indexers/<indexer>/results/torznab` com API path `/api` e a API key exibida no Jackett. O Prowlarr sincroniza os indexers com Radarr/Sonarr.
+- Sem Prowlarr, a mesma URL Torznab pode ser adicionada diretamente em Radarr/Sonarr.
+- O instalador não cadastra trackers no Jackett automaticamente, porque cada tracker exige credenciais e escolhas próprias.
+- O instalador monta apenas `/config`; o diretório `/downloads` (blackhole) é opcional e pode ser adicionado manualmente ao Compose.
+- Defina uma senha de administrador no Jackett antes de expor a porta `9117` fora da LAN.
 
 ## Uso não interativo com YAML
 
@@ -155,6 +174,7 @@ timezone: America/Sao_Paulo
 services:
   - qbittorrent
   - prowlarr
+  # - jackett  # opcional: proxy de indexadores Torznab
   - radarr
   - sonarr
   - jellyfin
@@ -214,6 +234,7 @@ As imagens são fixadas em versões testadas para tornar a instalação reproduz
 | --- | --- | --- |
 | qBittorrent | `lscr.io/linuxserver/qbittorrent:5.3.1` | `8080`, `6881/tcp`, `6881/udp` |
 | Prowlarr | `lscr.io/linuxserver/prowlarr:3.1.0` | `9696` |
+| Jackett | `lscr.io/linuxserver/jackett:0.25.164` | `9117` |
 | Radarr | `lscr.io/linuxserver/radarr:7.0.3` | `7878` |
 | Sonarr | `lscr.io/linuxserver/sonarr:4.0.20` | `8989` |
 | Jellyfin | `lscr.io/linuxserver/jellyfin:version-12.4ubu2604` | `8096` |
@@ -223,6 +244,8 @@ As imagens são fixadas em versões testadas para tornar a instalação reproduz
 | Dashy | `lissy93/dashy:4.10.4` | `4000` → `8080` (container) |
 
 O Dashy escuta em `8080` dentro do container. O Compose publica essa porta como `4000` no host (`4000:8080`), então o dashboard continua acessível em `http://<IP-do-servidor>:4000`.
+
+O Jackett é iniciado com `AUTO_UPDATE=false` para manter a versão da imagem fixada.
 
 As versões ficam centralizadas em [`config.py`](config.py), no dicionário `SERVICES`. Para atualizar, troque a tag, rode os testes e valide a stack antes de publicar.
 
@@ -234,6 +257,7 @@ Server/
 ├── config/
 │   ├── qbittorrent/
 │   ├── prowlarr/
+│   ├── jackett/
 │   ├── radarr/
 │   ├── sonarr/
 │   ├── jellyfin/
@@ -257,6 +281,7 @@ Ao rodar novamente com as mesmas opções, o instalador sincroniza as credenciai
 - **Prowlarr, Radarr e Sonarr:** as credenciais de login são aplicadas novamente via API (`/api/{versão}/config/host`).
 - **Download clients:** entradas existentes do qBittorrent são atualizadas via `PUT`, incluindo `username`, `password`, host, porta e categorias `tv`/`movies`.
 - **Jellyseerr:** as entradas de Radarr/Sonarr são atualizadas por nome ou host/porta, sem duplicação.
+- **Jackett:** o estado fica em `config/jackett`; o instalador não altera trackers nem a API key. O container usa `AUTO_UPDATE=false` para respeitar a versão fixada.
 - **Dashy:** o YAML é regenerado com o IP atual, tema Catppuccin, seções agrupadas e widgets nativos (relógio, clima e busca), mantendo uma cópia `.bak`.
 
 Limitação conhecida: se o assistente do Jellyfin já foi concluído, o instalador não consegue trocar a senha do administrador sem a senha antiga. Se você alterou a senha fora do instalador, atualize-a na interface do Jellyfin e do Jellyseerr.
@@ -269,6 +294,7 @@ Limitação conhecida: se o assistente do Jellyfin já foi concluído, o instala
 - O `.gitignore` bloqueia `.env`, `config/`, `data/`, `docker-compose.yml` e logs.
 - O qBittorrent usa `HostHeaderValidation=true`, `CSRFProtection=true`, `LocalHostAuth=true` e `AuthSubnetWhitelistEnabled=false`.
 - O Jellyseerr roda com `no-new-privileges:true` e `cap_drop: ALL`.
+- O Jackett não define senha de administrador por padrão; configure uma na UI antes de expor a porta `9117` fora da LAN.
 - O bind por IP limita a exposição das portas à interface escolhida.
 - O instalador verifica o daemon com `docker info` antes de começar.
 - Conflitos de porta são detectados antes do `docker compose up`; containers da própria stack são ignorados.
@@ -353,6 +379,8 @@ Os links internos entre containers continuam funcionando enquanto os nomes de se
 - **Jellyseerr com dados antigos:** atualize as configurações na interface ou restaure o backup.
 - **Windows e SQLite:** pare a stack antes de backups e evite editar arquivos com os containers rodando.
 - **qBittorrent com senha antiga:** confirme que a reexecução terminou sem erros; o container precisa ser parado para a edição do `.conf`.
+- **Jackett não aparece no Dashy:** selecione o Jackett na instalação e regenere o Compose/Dashy.
+- **Jackett sem resultados no Prowlarr:** cadastre trackers no Jackett e adicione cada feed Torznab como **Generic Torznab** no Prowlarr, usando o host interno `jackett:9117`.
 - **Widget de clima ausente no Dashy:** informe `weather_city` e `weather_api_key` juntos e rode o instalador novamente; a chave pode ser validada em OpenWeatherMap.
 
 ## Desenvolvimento e testes
@@ -373,6 +401,7 @@ O CI executa os mesmos passos em Ubuntu e Windows. Os testes cobrem:
 - atualização de download clients e credenciais Servarr com mocks
 - configuração não interativa e dry-run
 - geração, layout, agrupamento e widgets do Dashy
+- Jackett opcional no Compose, no Dashy e na tabela de status
 - conflitos de porta
 - mascaramento de segredos em logs
 

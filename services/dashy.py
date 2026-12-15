@@ -17,7 +17,7 @@ DASHY_SERVICE_SECTIONS = (
         "name": "Downloads",
         "icon": "fas fa-download",
         "tags": ("downloads", "torrent", "indexadores"),
-        "services": ("qbittorrent", "prowlarr", "flaresolverr"),
+        "services": ("qbittorrent", "prowlarr", "jackett", "flaresolverr"),
     },
     {
         "name": "Ferramentas",

@@ -11,6 +11,7 @@ timezone: America/Sao_Paulo
 services:
   - qbittorrent
   - prowlarr
+  # - jackett  # opcional: proxy de indexadores Torznab
   - radarr
   - sonarr
   - jellyfin

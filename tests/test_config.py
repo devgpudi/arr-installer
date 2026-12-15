@@ -1,4 +1,5 @@
 from config import (
+    SERVICE_CHOICES,
     SERVICE_DIRS,
     SERVICES,
     internal_url,
@@ -32,9 +33,21 @@ def test_internal_port_defaults_to_published_port():
     assert SERVICES["radarr"].internal_port == SERVICES["radarr"].port
 
 
+def test_jackett_is_optional_and_uses_port_9117():
+    jackett = SERVICES["jackett"]
+    choice = next(item for item in SERVICE_CHOICES if item["value"] == "jackett")
+
+    assert jackett.port == 9117
+    assert jackett.internal_port == 9117
+    assert jackett.checked is False
+    assert choice["checked"] is False
+    assert internal_url("jackett") == "http://jackett:9117"
+
+
 def test_service_directories_skip_flaresolverr():
     assert "flaresolverr" not in SERVICE_DIRS
     assert SERVICE_DIRS["jellyseerr"] == "config/jellyseerr"
+    assert SERVICE_DIRS["jackett"] == "config/jackett"
 
 
 def test_normalize_services_adds_required_companions():
@@ -48,4 +61,5 @@ def test_normalize_services_adds_required_companions():
         "flaresolverr",
         "prowlarr",
     }
+    assert normalize_services({"jackett"}) == {"jackett"}
     assert normalize_services({"radarr"}) == {"radarr"}

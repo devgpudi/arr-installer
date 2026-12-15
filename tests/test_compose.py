@@ -9,6 +9,7 @@ from models import InstallConfig
 ALL_SERVICES = {
     "qbittorrent",
     "prowlarr",
+    "jackett",
     "radarr",
     "sonarr",
     "jellyfin",
@@ -48,6 +49,7 @@ def test_compose_contains_all_services_and_no_obsolete_version():
     assert set(document["services"]) == {
         "qbittorrent",
         "prowlarr",
+        "jackett",
         "radarr",
         "sonarr",
         "jellyfin",
@@ -74,6 +76,18 @@ def test_compose_publishes_qbittorrent_peer_port_and_healthchecks():
     assert "healthcheck" in qbittorrent
     assert "healthcheck" in document["services"]["prowlarr"]
     assert "healthcheck" in document["services"]["jellyfin"]
+
+
+def test_compose_adds_optional_jackett_with_persistent_config():
+    document = build_compose(make_config({"jackett"}))
+    jackett = document["services"]["jackett"]
+
+    assert jackett["image"] == "lscr.io/linuxserver/jackett:0.25.164"
+    assert jackett["ports"] == ["9117:9117/tcp"]
+    assert "./config/jackett:/config" in jackett["volumes"]
+    assert jackett["environment"]["AUTO_UPDATE"] == "false"
+    assert "healthcheck" in jackett
+    assert "jackett" not in build_compose(make_config({"radarr"}))["services"]
 
 
 def test_compose_maps_dashy_published_port_to_container_port():
@@ -135,6 +149,9 @@ def test_compose_images_are_pinned_to_tested_versions():
     assert document["services"]["radarr"]["image"] == (
         "lscr.io/linuxserver/radarr:7.0.3"
     )
+    assert document["services"]["jackett"]["image"] == (
+        "lscr.io/linuxserver/jackett:0.25.164"
+    )
     assert document["services"]["seerr"]["image"] == (
         "ghcr.io/seerr-team/seerr:v3.0.1"
     )
@@ -157,6 +174,7 @@ def test_render_compose_returns_valid_yaml_with_header():
     assert set(document["services"]) == {
         "qbittorrent",
         "prowlarr",
+        "jackett",
         "radarr",
         "sonarr",
         "jellyfin",

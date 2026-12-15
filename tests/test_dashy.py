@@ -72,7 +72,7 @@ def test_dashy_config_is_modern_and_only_includes_selected_services(tmp_path):
 def test_dashy_groups_services_by_category(tmp_path):
     pre_configure_dashy(
         tmp_path,
-        {"sonarr", "qbittorrent", "prowlarr", "bazarr"},
+        {"sonarr", "qbittorrent", "prowlarr", "jackett", "bazarr"},
         "10.0.0.5",
     )
 
@@ -91,6 +91,19 @@ def test_dashy_groups_services_by_category(tmp_path):
     assert [item["title"] for item in sections["Downloads"]["items"]] == [
         "qBittorrent",
         "Prowlarr",
+        "Jackett",
+    ]
+    assert sections["Downloads"]["items"][2]["url"] == "http://10.0.0.5:9117"
+
+
+def test_dashy_shows_jackett_alone_in_downloads(tmp_path):
+    pre_configure_dashy(tmp_path, {"jackett"}, "10.0.0.5")
+
+    _, data = load_dashy_config(tmp_path)
+    sections = {section["name"]: section for section in data["sections"]}
+
+    assert [item["title"] for item in sections["Downloads"]["items"]] == [
+        "Jackett"
     ]
 
 

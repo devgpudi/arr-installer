@@ -225,6 +225,9 @@ def build_status_data(config: InstallConfig) -> dict[str, dict]:
         elif key == "flaresolverr":
             entry["api"] = status_info("Waiting for API")
             entry["auth"] = status_info("N/A")
+        elif key == "jackett":
+            entry["auth"] = status_info("Optional login")
+            entry["link"] = status_info("Configure in Jackett")
         elif key == "qbittorrent":
             entry["auth"] = status_info("Admin login")
             entry["link"] = status_info("N/A")
@@ -298,6 +301,31 @@ def _run_boot_phase(
                 return False
 
             futures["flaresolverr"] = executor.submit(check_fs)
+
+        if "jackett" in selected:
+            spec = SERVICES["jackett"]
+
+            def check_jackett(spec=spec) -> bool:
+                update_status(
+                    spec.label, "api", Status.IN_PROGRESS, "Waiting for WebUI"
+                )
+                for _ in range(45):
+                    try:
+                        code = requests.get(
+                            service_url(spec.port, "/"), timeout=2
+                        ).status_code
+                        if code in (200, 401, 403):
+                            update_status(
+                                spec.label, "api", Status.SUCCESS, "WebUI online"
+                            )
+                            return True
+                    except Exception:
+                        pass
+                    time.sleep(2)
+                update_status(spec.label, "api", Status.ERROR, "Boot failed")
+                return False
+
+            futures["jackett"] = executor.submit(check_jackett)
 
         if "qbittorrent" in selected:
             spec = SERVICES["qbittorrent"]
