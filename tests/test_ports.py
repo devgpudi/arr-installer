@@ -62,6 +62,23 @@ def test_check_port_conflicts_fails_in_non_interactive_mode(monkeypatch):
     assert docker_module.check_port_conflicts(make_config({"radarr"}), False) is False
 
 
+def test_find_port_conflicts_checks_ntfy_port_and_skips_diun(monkeypatch):
+    checked_ports = []
+
+    def fake_publishing(port):
+        checked_ports.append(port)
+        return []
+
+    monkeypatch.setattr(
+        docker_module, "_containers_publishing_port", fake_publishing
+    )
+    monkeypatch.setattr(docker_module, "_port_is_free", lambda host, port: True)
+
+    docker_module.find_port_conflicts(make_config({"ntfy", "diun"}))
+
+    assert checked_ports == [8090]
+
+
 def test_find_port_conflicts_checks_jackett_port(monkeypatch):
     checked_ports = []
 

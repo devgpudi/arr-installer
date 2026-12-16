@@ -5,7 +5,7 @@ from rich.spinner import Spinner
 from rich.table import Table
 from rich.text import Text
 
-from config import SERVICES, STATUS_ORDER
+from config import SERVICES, STATUS_ORDER, UPDATES_TOPIC
 from models import InstallConfig
 from status import Status
 
@@ -91,15 +91,19 @@ def render_setup_summary(config: InstallConfig):
     )
 
 
-def _service_url(config: InstallConfig, port: int) -> str:
-    return f"http://{config.server_ip}:{port}"
+def _service_url(config: InstallConfig, key: str) -> str:
+    spec = SERVICES[key]
+    url = f"http://{config.server_ip}:{spec.port}"
+    if key == "ntfy":
+        return f"{url}/{UPDATES_TOPIC}"
+    return url
 
 
 def render_next_steps_panel(config: InstallConfig):
     services = config.selected_services
     lines = [
         f"[bold cyan]{SERVICES[key].label}[/bold cyan]  "
-        f"{_service_url(config, SERVICES[key].port)}"
+        f"{_service_url(config, key)}"
         for key in STATUS_ORDER
         if key in services
     ]
@@ -123,6 +127,11 @@ def render_next_steps_panel(config: InstallConfig):
     if "qbittorrent" in services:
         lines.append(
             f"[dim]qBittorrent uses the admin credentials for {config.admin_user}.[/dim]"
+        )
+    if "ntfy" in services:
+        lines.append(
+            "[dim]Diun checks image tags every 6 hours and posts new versions "
+            "to the ntfy feed. Updates are still applied manually.[/dim]"
         )
 
     return Panel(

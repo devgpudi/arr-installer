@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/devgpudi/arr-installer/actions/workflows/ci.yml/badge.svg)](https://github.com/devgpudi/arr-installer/actions/workflows/ci.yml)
 
-Instalador em Python para montar uma stack de mídia auto-hospedada com Docker Compose. Além de gerar os containers, ele espera o primeiro boot, extrai API keys, aplica credenciais compartilhadas, conecta Prowlarr, Radarr, Sonarr, Bazarr, qBittorrent, Jellyfin, Jellyseerr e Dashy. O Jackett é opcional e pode ser instalado como proxy Torznab ao lado do Prowlarr.
+Instalador em Python para montar uma stack de mídia auto-hospedada com Docker Compose. Além de gerar os containers, ele espera o primeiro boot, extrai API keys, aplica credenciais compartilhadas, conecta Prowlarr, Radarr, Sonarr, Bazarr, qBittorrent, Jellyfin, Jellyseerr e Dashy. O Jackett é opcional e pode ser instalado como proxy Torznab ao lado do Prowlarr. O feed de atualizações com Diun + ntfy também é opcional e aparece no Dashy.
 
 ## Sumário
 
@@ -13,6 +13,7 @@ Instalador em Python para montar uma stack de mídia auto-hospedada com Docker C
 - [Uso interativo](#uso-interativo)
 - [Dashboard Dashy](#dashboard-dashy)
 - [Jackett (opcional)](#jackett-opcional)
+- [Atualizações com Diun + ntfy (opcional)](#atualizações-com-diun--ntfy-opcional)
 - [Uso não interativo com YAML](#uso-não-interativo-com-yaml)
 - [Dry-run e geração sem Docker](#dry-run-e-geração-sem-docker)
 - [Portas e versões das imagens](#portas-e-versões-das-imagens)
@@ -39,6 +40,7 @@ Instalador em Python para montar uma stack de mídia auto-hospedada com Docker C
 | **Bazarr** | Legendas |
 | **FlareSolverr** | Apoio a indexadores protegidos por Cloudflare |
 | **Dashy** | Dashboard moderno com atalhos, busca e widgets nativos |
+| **Atualizações** | Feed opcional de novas versões de imagens com Diun + ntfy |
 
 ## Recursos
 
@@ -49,6 +51,7 @@ Instalador em Python para montar uma stack de mídia auto-hospedada com Docker C
 - Extração automática de API keys e espera pelo primeiro boot
 - Vinculação automática de Prowlarr com Sonarr/Radarr e FlareSolverr
 - Jackett opcional, com configuração persistente e integração manual via Torznab
+- Feed opcional de atualizações com Diun + ntfy, exibido no Dashy, sem atualização automática
 - Criação automática das pastas raiz do Radarr/Sonarr
 - Configuração automática do Bazarr e do cliente qBittorrent
 - Bootstrap do Jellyseerr com Jellyfin, Radarr e Sonarr
@@ -116,13 +119,14 @@ uv run main.py --help
 - Selecionar `Jellyseerr` também habilita `Jellyfin`, `Radarr` e `Sonarr`.
 - Selecionar `FlareSolverr` também habilita `Prowlarr`.
 - O `Jackett` é opcional e aparece desmarcado por padrão; ele não força a instalação do Prowlarr.
+- **Atualizações** é opcional e aparece desmarcado por padrão; selecioná-lo instala Diun + ntfy.
 - Se `Dashy` estiver selecionado, você pode informar cidade e chave do OpenWeatherMap para habilitar o widget de clima (opcional).
 - O instalador pede um usuário, uma senha e um e-mail administrativos.
 - As mesmas credenciais são usadas no qBittorrent e nos download clients dos serviços Arr.
 
 ### IP do servidor e bind de portas
 
-O IP escolhido é usado nos links do Dashy, nas URLs externas do Jellyseerr, na tabela de status e no resumo final. O tráfego entre containers continua usando os nomes internos do Compose (`prowlarr`, `jackett`, `radarr`, `sonarr`, `jellyfin`, `qbittorrent`, `seerr`).
+O IP escolhido é usado nos links do Dashy, nas URLs externas do Jellyseerr, na tabela de status e no resumo final. O tráfego entre containers continua usando os nomes internos do Compose (`prowlarr`, `jackett`, `radarr`, `sonarr`, `jellyfin`, `qbittorrent`, `seerr`, `ntfy`).
 
 Com bind habilitado, o Compose publica portas como `192.168.1.10:8080:8080`. O próprio instalador também passa a usar esse IP nas chamadas de API.
 
@@ -140,6 +144,8 @@ O `conf.yml` gerado usa:
 
 Quando o Jackett é selecionado, ele aparece na seção **Downloads** junto com Prowlarr, qBittorrent e FlareSolverr.
 
+Quando **Atualizações** é selecionado, o Dashy ganha uma seção **Atualizações** com o widget nativo `ntfy-stream`, alimentado pelo tópico `arr-updates` do ntfy local, além de um atalho para o feed. O widget exibe em tempo real as notificações recebidas enquanto o dashboard está aberto; o atalho (ou `http://<IP-do-servidor>:8090/arr-updates`) abre o feed completo do ntfy com o histórico em cache.
+
 O widget de clima precisa de uma chave gratuita do [OpenWeatherMap](https://openweathermap.org/api). Sem cidade e chave, o widget é omitido e o restante do dashboard funciona normalmente.
 
 A chave não é gravada no `conf.yml`: o arquivo referencia a variável `DASHY_WEATHER_API_KEY`, que o Dashy resolve no servidor via proxy. A chave fica no `docker-compose.yml` como variável de ambiente do container e no `install.yml`, portanto restrinja as permissões desses arquivos.
@@ -156,6 +162,25 @@ O Jackett é um proxy de indexadores Torznab e pode ser instalado junto com o Pr
 - O instalador não cadastra trackers no Jackett automaticamente, porque cada tracker exige credenciais e escolhas próprias.
 - O instalador monta apenas `/config`; o diretório `/downloads` (blackhole) é opcional e pode ser adicionado manualmente ao Compose.
 - Defina uma senha de administrador no Jackett antes de expor a porta `9117` fora da LAN.
+
+## Atualizações com Diun + ntfy (opcional)
+
+Esse recurso adiciona um feed de notificações de novas versões de imagens, **sem atualizar nada automaticamente**.
+
+- No modo interativo, marque **Atualizações** na lista de serviços.
+- No modo YAML, adicione `- ntfy` à lista `services`; o Diun é incluído automaticamente.
+- O **Diun** monitora as imagens dos serviços selecionados a cada 6 horas, usando o provider de arquivo (`config/diun/images.yml`). Ele **não monta o `docker.sock`**.
+- Quando encontra uma tag mais recente, o Diun publica uma notificação no **ntfy** local, no tópico `arr-updates`.
+- O ntfy fica disponível em `http://<IP-do-servidor>:8090/arr-updates` e o Dashy exibe o feed na seção **Atualizações** com o widget `ntfy-stream`.
+- O widget `ntfy-stream` mostra em tempo real as notificações recebidas enquanto o dashboard está aberto. Para consultar avisos anteriores, abra o atalho **Atualizações** ou acesse `http://<IP-do-servidor>:8090/arr-updates`.
+- A primeira verificação não dispara notificações em massa (`firstCheckNotif: false`). Depois disso, novas tags e mudanças de digest são notificadas.
+- O Diun não altera tags, não faz pull e não reinicia containers. Para atualizar, use o feed para descobrir a versão, edite `config.py`, rode os testes e regenere/suba a stack conforme a seção de atualização.
+- Imagens usadas: `binwiederhier/ntfy:v2.38.4` e `crazymax/diun:4.34.0`.
+- Estado persistente: `config/ntfy` (cache de mensagens) e `config/diun` (banco do Diun, `diun.yml` e `images.yml`).
+- O `images.yml` é regenerado pelo instalador. Se você adicionar um serviço manualmente, rode o instalador novamente ou edite a lista.
+- Tags semver são monitoradas em modo `semver`; o Jellyfin usa modo `all` com filtro `^version-` porque a tag dele não segue semver.
+- O ntfy não tem autenticação por padrão. Use somente na LAN, prefira `bind_ip: true` quando possível e não exponha a porta `8090` diretamente à internet.
+- Para testar a notificação manualmente, rode `docker compose exec diun diun notif test` e acompanhe `docker compose logs -f diun`.
 
 ## Uso não interativo com YAML
 
@@ -182,6 +207,7 @@ services:
   - bazarr
   - flaresolverr
   - dashy
+  # - ntfy  # opcional: feed de atualizações (Diun + ntfy)
 admin_user: admin
 admin_pass: "troque-esta-senha"
 admin_email: admin@example.com
@@ -220,7 +246,7 @@ No modo não interativo:
 # Apenas imprime o docker-compose.yml que seria gerado. Nada é escrito.
 uv run main.py --config install.yml --dry-run
 
-# Cria pastas, qBittorrent.conf, Dashy e docker-compose.yml, sem iniciar containers.
+# Cria pastas, qBittorrent.conf, Dashy, configuração do Diun e docker-compose.yml, sem iniciar containers.
 uv run main.py --config install.yml --generate-only
 ```
 
@@ -242,10 +268,14 @@ As imagens são fixadas em versões testadas para tornar a instalação reproduz
 | Bazarr | `lscr.io/linuxserver/bazarr:1.6.3` | `6767` |
 | FlareSolverr | `flaresolverr/flaresolverr:v3.5.2` | `8191` |
 | Dashy | `lissy93/dashy:4.10.4` | `4000` → `8080` (container) |
+| Atualizações (ntfy) | `binwiederhier/ntfy:v2.38.4` | `8090` → `80` (container) |
+| Atualizações (Diun) | `crazymax/diun:4.34.0` | interno, sem porta publicada |
 
 O Dashy escuta em `8080` dentro do container. O Compose publica essa porta como `4000` no host (`4000:8080`), então o dashboard continua acessível em `http://<IP-do-servidor>:4000`.
 
 O Jackett é iniciado com `AUTO_UPDATE=false` para manter a versão da imagem fixada.
+
+O feed de atualizações só é criado quando **Atualizações** (`ntfy`) é selecionado. O Diun roda sem porta publicada; apenas o ntfy expõe `8090`.
 
 As versões ficam centralizadas em [`config.py`](config.py), no dicionário `SERVICES`. Para atualizar, troque a tag, rode os testes e valide a stack antes de publicar.
 
@@ -263,7 +293,11 @@ Server/
 │   ├── jellyfin/
 │   ├── jellyseerr/
 │   ├── bazarr/
-│   └── dashy/
+│   ├── dashy/
+│   ├── ntfy/
+│   └── diun/
+│       ├── diun.yml
+│       └── images.yml
 └── data/
     ├── torrents/
     └── media/
@@ -282,7 +316,8 @@ Ao rodar novamente com as mesmas opções, o instalador sincroniza as credenciai
 - **Download clients:** entradas existentes do qBittorrent são atualizadas via `PUT`, incluindo `username`, `password`, host, porta e categorias `tv`/`movies`.
 - **Jellyseerr:** as entradas de Radarr/Sonarr são atualizadas por nome ou host/porta, sem duplicação.
 - **Jackett:** o estado fica em `config/jackett`; o instalador não altera trackers nem a API key. O container usa `AUTO_UPDATE=false` para respeitar a versão fixada.
-- **Dashy:** o YAML é regenerado com o IP atual, tema Catppuccin, seções agrupadas e widgets nativos (relógio, clima e busca), mantendo uma cópia `.bak`.
+- **Atualizações:** `config/diun/diun.yml` e `config/diun/images.yml` são regenerados com os serviços selecionados; o cache do ntfy e o banco do Diun são preservados em `config/ntfy` e `config/diun`.
+- **Dashy:** o YAML é regenerado com o IP atual, tema Catppuccin, seções agrupadas e widgets nativos (relógio, clima, busca e feed de atualizações), mantendo uma cópia `.bak`.
 
 Limitação conhecida: se o assistente do Jellyfin já foi concluído, o instalador não consegue trocar a senha do administrador sem a senha antiga. Se você alterou a senha fora do instalador, atualize-a na interface do Jellyfin e do Jellyseerr.
 
@@ -295,6 +330,8 @@ Limitação conhecida: se o assistente do Jellyfin já foi concluído, o instala
 - O qBittorrent usa `HostHeaderValidation=true`, `CSRFProtection=true`, `LocalHostAuth=true` e `AuthSubnetWhitelistEnabled=false`.
 - O Jellyseerr roda com `no-new-privileges:true` e `cap_drop: ALL`.
 - O Jackett não define senha de administrador por padrão; configure uma na UI antes de expor a porta `9117` fora da LAN.
+- O Diun usa o provider de arquivo e não recebe acesso ao socket do Docker.
+- O ntfy não tem autenticação por padrão e o tópico `arr-updates` é aberto a quem alcançar a porta `8090`; mantenha o acesso restrito à LAN.
 - O bind por IP limita a exposição das portas à interface escolhida.
 - O instalador verifica o daemon com `docker info` antes de começar.
 - Conflitos de porta são detectados antes do `docker compose up`; containers da própria stack são ignorados.
@@ -351,12 +388,13 @@ O instalador só é necessário se você quiser regenerar ou reconfigurar a stac
 
 ### Atualizar imagens
 
-As tags estão fixadas. Para atualizar:
+As tags estão fixadas. O Diun apenas avisa quando há versão nova; ele não atualiza. Para atualizar:
 
-1. Edite as imagens em `config.py`.
-2. Rode `uv run pytest -q` e `uv run ruff check .`.
-3. Gere novamente com `uv run main.py --config install.yml` ou edite o Compose.
-4. Valide com `docker compose config` e suba com `docker compose up -d`.
+1. Consulte o feed de atualizações no Dashy ou o tópico `arr-updates` no ntfy.
+2. Edite as imagens em `config.py`.
+3. Rode `uv run pytest -q` e `uv run ruff check .`.
+4. Gere novamente com `uv run main.py --config install.yml` ou edite o Compose.
+5. Valide com `docker compose config` e suba com `docker compose up -d`.
 
 ### Migrar para outro IP
 
@@ -381,6 +419,9 @@ Os links internos entre containers continuam funcionando enquanto os nomes de se
 - **qBittorrent com senha antiga:** confirme que a reexecução terminou sem erros; o container precisa ser parado para a edição do `.conf`.
 - **Jackett não aparece no Dashy:** selecione o Jackett na instalação e regenere o Compose/Dashy.
 - **Jackett sem resultados no Prowlarr:** cadastre trackers no Jackett e adicione cada feed Torznab como **Generic Torznab** no Prowlarr, usando o host interno `jackett:9117`.
+- **Widget de atualizações vazio:** o widget `ntfy-stream` só exibe mensagens recebidas a partir da conexão; o atalho **Atualizações** mostra o histórico do tópico. Confira também `docker compose logs diun` e `docker compose logs ntfy`; a primeira verificação não notifica e a próxima execução ocorre conforme o agendamento de 6 horas.
+- **Nenhuma notificação de nova versão:** confirme se a imagem está em `config/diun/images.yml`, se a tag segue o padrão monitorado e se o registry está acessível. Você pode testar com `docker compose exec diun diun notif test` e listar o banco com `docker compose exec diun diun image list`.
+- **ntfy inacessível:** valide `http://<IP-do-servidor>:8090/v1/health` e se a porta `8090` não está ocupada.
 - **Widget de clima ausente no Dashy:** informe `weather_city` e `weather_api_key` juntos e rode o instalador novamente; a chave pode ser validada em OpenWeatherMap.
 
 ## Desenvolvimento e testes
@@ -402,6 +443,7 @@ O CI executa os mesmos passos em Ubuntu e Windows. Os testes cobrem:
 - configuração não interativa e dry-run
 - geração, layout, agrupamento e widgets do Dashy
 - Jackett opcional no Compose, no Dashy e na tabela de status
+- feed de atualizações Diun + ntfy no Compose, na configuração gerada e no Dashy
 - conflitos de porta
 - mascaramento de segredos em logs
 

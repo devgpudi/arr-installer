@@ -33,6 +33,22 @@ def test_internal_port_defaults_to_published_port():
     assert SERVICES["radarr"].internal_port == SERVICES["radarr"].port
 
 
+def test_updates_feed_uses_ntfy_port_8090_and_hides_diun():
+    ntfy = SERVICES["ntfy"]
+    diun = SERVICES["diun"]
+    values = {item["value"] for item in SERVICE_CHOICES}
+
+    assert ntfy.port == 8090
+    assert ntfy.internal_port == 80
+    assert ntfy.checked is False
+    assert internal_url("ntfy") == "http://ntfy:80"
+    assert "ntfy" in values
+    assert diun.port == 0
+    assert diun.selectable is False
+    assert diun.dashboard is False
+    assert "diun" not in values
+
+
 def test_jackett_is_optional_and_uses_port_9117():
     jackett = SERVICES["jackett"]
     choice = next(item for item in SERVICE_CHOICES if item["value"] == "jackett")
@@ -48,6 +64,8 @@ def test_service_directories_skip_flaresolverr():
     assert "flaresolverr" not in SERVICE_DIRS
     assert SERVICE_DIRS["jellyseerr"] == "config/jellyseerr"
     assert SERVICE_DIRS["jackett"] == "config/jackett"
+    assert SERVICE_DIRS["ntfy"] == "config/ntfy"
+    assert SERVICE_DIRS["diun"] == "config/diun"
 
 
 def test_normalize_services_adds_required_companions():
@@ -62,4 +80,6 @@ def test_normalize_services_adds_required_companions():
         "prowlarr",
     }
     assert normalize_services({"jackett"}) == {"jackett"}
+    assert normalize_services({"ntfy"}) == {"ntfy", "diun"}
+    assert normalize_services({"diun"}) == {"diun", "ntfy"}
     assert normalize_services({"radarr"}) == {"radarr"}

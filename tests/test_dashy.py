@@ -107,6 +107,40 @@ def test_dashy_shows_jackett_alone_in_downloads(tmp_path):
     ]
 
 
+def test_dashy_shows_ntfy_update_feed_when_selected(tmp_path):
+    pre_configure_dashy(tmp_path, {"ntfy", "diun"}, "10.0.0.5")
+
+    _, data = load_dashy_config(tmp_path)
+    sections = {section["name"]: section for section in data["sections"]}
+
+    assert [section["name"] for section in data["sections"]] == [
+        "Visão geral",
+        "Atualizações",
+    ]
+    updates = sections["Atualizações"]
+    assert [item["title"] for item in updates["items"]] == ["Atualizações"]
+    assert updates["items"][0]["url"] == "http://10.0.0.5:8090/arr-updates"
+    assert "Diun" not in {
+        item["title"] for section in data["sections"] for item in section.get("items", [])
+    }
+    widget = updates["widgets"][0]
+    assert widget["type"] == "ntfy-stream"
+    assert widget["useProxy"] is False
+    assert widget["options"]["server_url"] == "http://10.0.0.5:8090"
+    assert widget["options"]["topic"] == "arr-updates"
+    assert widget["options"]["title"] == "Atualizações disponíveis"
+
+
+def test_dashy_omits_updates_section_without_ntfy(tmp_path):
+    pre_configure_dashy(tmp_path, {"radarr", "diun"}, "10.0.0.5")
+
+    _, data = load_dashy_config(tmp_path)
+    sections = {section["name"]: section for section in data["sections"]}
+
+    assert "Atualizações" not in sections
+    assert {item["title"] for item in service_items(data)} == {"Radarr"}
+
+
 def test_dashy_weather_widget_uses_env_placeholder(tmp_path):
     pre_configure_dashy(
         tmp_path,

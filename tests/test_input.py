@@ -41,6 +41,12 @@ def test_load_install_config_accepts_jackett_without_prowlarr(tmp_path):
     assert config.selected_services == {"jackett"}
 
 
+def test_load_install_config_normalizes_ntfy_with_diun(tmp_path):
+    config = load_install_config(write_config(tmp_path, services=["ntfy"]))
+
+    assert config.selected_services == {"ntfy", "diun"}
+
+
 def test_load_install_config_can_skip_directory_creation(tmp_path):
     config = load_install_config(write_config(tmp_path), create_path=False)
 

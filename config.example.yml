@@ -19,6 +19,7 @@ services:
   - bazarr
   - flaresolverr
   - dashy
+  # - ntfy  # opcional: feed de atualizações (Diun + ntfy)
 
 admin_user: admin
 admin_pass: "troque-esta-senha"

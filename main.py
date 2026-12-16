@@ -25,7 +25,14 @@ from api import (
     configure_prowlarr_app,
     configure_prowlarr_flaresolverr,
 )
-from config import SERVICE_DIRS, SERVICES, STATUS_ORDER, service_url, set_api_host
+from config import (
+    SERVICE_DIRS,
+    SERVICES,
+    STATUS_ORDER,
+    UPDATES_TOPIC,
+    service_url,
+    set_api_host,
+)
 from docker import (
     check_port_conflicts,
     create_docker_compose,
@@ -41,6 +48,7 @@ from services.dashy import pre_configure_dashy
 from services.jellyfin import boot_and_auth_jellyfin
 from services.jellyseerr import boot_jellyseerr_bootstrap, configure_jellyseerr
 from services.qbittorrent import pre_configure_qbittorrent
+from services.updates import pre_configure_updates
 from status import Status
 from ui import (
     console,
@@ -231,6 +239,10 @@ def build_status_data(config: InstallConfig) -> dict[str, dict]:
         elif key == "qbittorrent":
             entry["auth"] = status_info("Admin login")
             entry["link"] = status_info("N/A")
+        elif key == "ntfy":
+            entry["url"] = f"http://{config.server_ip}:{spec.port}/{UPDATES_TOPIC}"
+            entry["auth"] = status_info("N/A")
+            entry["link"] = status_info("Updates feed")
         elif key == "dashy":
             entry["api"] = status_success("Configured")
             entry["auth"] = status_info("N/A")
@@ -326,6 +338,32 @@ def _run_boot_phase(
                 return False
 
             futures["jackett"] = executor.submit(check_jackett)
+
+        if "ntfy" in selected:
+            spec = SERVICES["ntfy"]
+
+            def check_ntfy(spec=spec) -> bool:
+                update_status(
+                    spec.label, "api", Status.IN_PROGRESS, "Waiting for feed"
+                )
+                for _ in range(30):
+                    try:
+                        code = requests.get(
+                            service_url(spec.port, spec.healthcheck_path),
+                            timeout=2,
+                        ).status_code
+                        if code == 200:
+                            update_status(
+                                spec.label, "api", Status.SUCCESS, "Feed online"
+                            )
+                            return True
+                    except Exception:
+                        pass
+                    time.sleep(2)
+                update_status(spec.label, "api", Status.ERROR, "Boot failed")
+                return False
+
+            futures["ntfy"] = executor.submit(check_ntfy)
 
         if "qbittorrent" in selected:
             spec = SERVICES["qbittorrent"]
@@ -595,6 +633,7 @@ def main(
             stop_running=not generate_only,
         )
     _preconfigure_dashy(config, interactive)
+    pre_configure_updates(install_path, selected_services)
 
     create_docker_compose(config)
 

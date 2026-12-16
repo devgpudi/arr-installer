@@ -17,6 +17,8 @@ ALL_SERVICES = {
     "bazarr",
     "flaresolverr",
     "dashy",
+    "ntfy",
+    "diun",
 }
 
 
@@ -57,6 +59,8 @@ def test_compose_contains_all_services_and_no_obsolete_version():
         "bazarr",
         "flaresolverr",
         "dashy",
+        "ntfy",
+        "diun",
     }
     assert "hermes" not in str(document).lower()
     assert "docker-proxy" not in str(document).lower()
@@ -88,6 +92,32 @@ def test_compose_adds_optional_jackett_with_persistent_config():
     assert jackett["environment"]["AUTO_UPDATE"] == "false"
     assert "healthcheck" in jackett
     assert "jackett" not in build_compose(make_config({"radarr"}))["services"]
+
+
+def test_compose_adds_optional_update_feed_without_docker_socket():
+    document = build_compose(make_config({"ntfy"}))
+    ntfy = document["services"]["ntfy"]
+    diun = document["services"]["diun"]
+
+    assert ntfy["image"] == "binwiederhier/ntfy:v2.38.4"
+    assert ntfy["ports"] == ["8090:80/tcp"]
+    assert ntfy["environment"]["NTFY_BASE_URL"] == "http://192.168.1.10:8090"
+    assert "./config/ntfy:/var/cache/ntfy" in ntfy["volumes"]
+    assert "healthcheck" in ntfy
+
+    assert diun["image"] == "crazymax/diun:4.34.0"
+    assert "ports" not in diun
+    assert "./config/diun:/data" in diun["volumes"]
+    assert (
+        "./config/diun/diun.yml:/etc/diun/diun.yml:ro" in diun["volumes"]
+    )
+    assert (
+        "./config/diun/images.yml:/etc/diun/images.yml:ro" in diun["volumes"]
+    )
+    assert diun["depends_on"] == ["ntfy"]
+    assert "healthcheck" in diun
+    assert "/var/run/docker.sock" not in str(document)
+    assert "ntfy" not in build_compose(make_config({"radarr"}))["services"]
 
 
 def test_compose_maps_dashy_published_port_to_container_port():
@@ -152,6 +182,12 @@ def test_compose_images_are_pinned_to_tested_versions():
     assert document["services"]["jackett"]["image"] == (
         "lscr.io/linuxserver/jackett:0.25.164"
     )
+    assert document["services"]["ntfy"]["image"] == (
+        "binwiederhier/ntfy:v2.38.4"
+    )
+    assert document["services"]["diun"]["image"] == (
+        "crazymax/diun:4.34.0"
+    )
     assert document["services"]["seerr"]["image"] == (
         "ghcr.io/seerr-team/seerr:v3.0.1"
     )
@@ -182,4 +218,6 @@ def test_render_compose_returns_valid_yaml_with_header():
         "bazarr",
         "flaresolverr",
         "dashy",
+        "ntfy",
+        "diun",
     }

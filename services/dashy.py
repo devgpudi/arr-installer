@@ -4,7 +4,7 @@ from pathlib import Path
 
 import yaml
 
-from config import DASHY_WEATHER_ENV, SERVICE_DIRS, SERVICES
+from config import DASHY_WEATHER_ENV, SERVICE_DIRS, SERVICES, UPDATES_TOPIC
 
 DASHY_SERVICE_SECTIONS = (
     {
@@ -84,18 +84,56 @@ def _build_items(
     server_ip: str,
     tags: tuple[str, ...] = (),
 ) -> list[dict]:
-    return [
-        {
-            "title": SERVICES[key].label,
-            "description": SERVICES[key].description,
-            "icon": SERVICES[key].icon,
-            "url": f"http://{server_ip}:{SERVICES[key].port}",
-            "statusCheck": True,
-            "tags": list(tags),
-        }
-        for key in service_keys
-        if key in selected_services
-    ]
+    items = []
+    for key in service_keys:
+        spec = SERVICES[key]
+        if key not in selected_services or not spec.dashboard:
+            continue
+        url = f"http://{server_ip}:{spec.port}"
+        if key == "ntfy":
+            url = f"{url}/{UPDATES_TOPIC}"
+        items.append(
+            {
+                "title": spec.label,
+                "description": spec.description,
+                "icon": spec.icon,
+                "url": url,
+                "statusCheck": True,
+                "tags": list(tags),
+            }
+        )
+    return items
+
+
+def _build_updates_section(
+    selected_services: set[str],
+    server_ip: str,
+) -> dict | None:
+    if "ntfy" not in selected_services:
+        return None
+    ntfy = SERVICES["ntfy"]
+    return {
+        "name": "Atualizações",
+        "icon": "fas fa-bell",
+        "displayData": {"cols": 1, "cutToHeight": True},
+        "widgets": [
+            {
+                "type": "ntfy-stream",
+                "useProxy": False,
+                "options": {
+                    "title": "Atualizações disponíveis",
+                    "server_url": f"http://{server_ip}:{ntfy.port}",
+                    "topic": UPDATES_TOPIC,
+                },
+            }
+        ],
+        "items": _build_items(
+            ("ntfy",),
+            selected_services,
+            server_ip,
+            ("atualizacoes", "notificacoes"),
+        ),
+    }
 
 
 def _build_sections(
@@ -112,6 +150,10 @@ def _build_sections(
         }
     ]
     grouped: set[str] = set()
+    updates_section = _build_updates_section(selected_services, server_ip)
+    if updates_section:
+        sections.append(updates_section)
+        grouped.add("ntfy")
 
     for category in DASHY_SERVICE_SECTIONS:
         items = _build_items(
@@ -138,7 +180,9 @@ def _build_sections(
     remaining = [
         key
         for key in SERVICES
-        if key in selected_services and key not in grouped
+        if key in selected_services
+        and key not in grouped
+        and SERVICES[key].dashboard
     ]
     if remaining:
         sections.append(

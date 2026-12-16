@@ -232,6 +232,55 @@ def build_compose(config: InstallConfig) -> dict:
             "restart": "unless-stopped",
         }
 
+    if "ntfy" in selected or "diun" in selected:
+        ntfy_spec = SERVICES["ntfy"]
+        services["ntfy"] = {
+            "image": ntfy_spec.image,
+            "container_name": ntfy_spec.container_name,
+            "command": ["serve"],
+            "environment": {
+                "TZ": config.timezone,
+                "NTFY_BASE_URL": f"http://{config.server_ip}:{ntfy_spec.port}",
+                "NTFY_CACHE_FILE": "/var/cache/ntfy/cache.db",
+                "NTFY_WEB_ROOT": "/",
+            },
+            "volumes": [_service_volume("ntfy", "/var/cache/ntfy")],
+            "ports": [_port(config, ntfy_spec.port, ntfy_spec.internal_port)],
+            "restart": "unless-stopped",
+            "healthcheck": {
+                "test": [
+                    "CMD-SHELL",
+                    "wget -q -O /dev/null http://localhost:80/v1/health || exit 1",
+                ],
+                "interval": "30s",
+                "timeout": "5s",
+                "retries": 5,
+                "start_period": "30s",
+            },
+        }
+
+        diun_spec = SERVICES["diun"]
+        services["diun"] = {
+            "image": diun_spec.image,
+            "container_name": diun_spec.container_name,
+            "command": ["serve", "--config", "/etc/diun/diun.yml"],
+            "environment": {"TZ": config.timezone},
+            "volumes": [
+                _service_volume("diun", "/data"),
+                f"./{SERVICE_DIRS['diun']}/diun.yml:/etc/diun/diun.yml:ro",
+                f"./{SERVICE_DIRS['diun']}/images.yml:/etc/diun/images.yml:ro",
+            ],
+            "restart": "unless-stopped",
+            "depends_on": ["ntfy"],
+            "healthcheck": {
+                "test": ["CMD", "diun", "healthcheck"],
+                "interval": "30s",
+                "timeout": "5s",
+                "retries": 5,
+                "start_period": "60s",
+            },
+        }
+
     if "dashy" in selected:
         spec = SERVICES["dashy"]
         dashy_environment = {
@@ -370,6 +419,8 @@ def find_port_conflicts(config: InstallConfig) -> dict[int, list[str]]:
 
     for key in sorted(config.selected_services):
         spec = SERVICES[key]
+        if spec.port <= 0:
+            continue
         for port in (spec.port, *spec.extra_ports):
             names = _containers_publishing_port(port)
             foreign = [name for name in names if name not in expected]

@@ -12,6 +12,10 @@ API_HOST = "localhost"
 # Environment variable used by Dashy to substitute the weather API key server-side.
 DASHY_WEATHER_ENV = "DASHY_WEATHER_API_KEY"
 
+# Topic used by Diun to publish image update notifications to ntfy.
+UPDATES_TOPIC = "arr-updates"
+UPDATES_SCHEDULE = "0 */6 * * *"
+
 # Shared container paths. Keep them here so Compose, Jellyfin, Radarr, Sonarr,
 # Bazarr and the qBittorrent seed always agree.
 TORRENT_PATH = "/data/torrents"
@@ -51,6 +55,11 @@ class ServiceSpec:
     container_port: int | None = None
     compose_name: str | None = None
     checked: bool = True
+    selectable: bool = True
+    dashboard: bool = True
+    update_watch_mode: str = "semver"
+    update_include_tags: tuple[str, ...] = ()
+    update_exclude_tags: tuple[str, ...] = ()
 
     @property
     def container_name(self) -> str:
@@ -123,6 +132,9 @@ SERVICES: dict[str, ServiceSpec] = {
         icon="fas fa-play-circle",
         healthcheck_path="/health",
         api_version="v1",
+        update_watch_mode="all",
+        update_include_tags=(r"^version-\d+\.\d+",),
+        update_exclude_tags=("latest", "nightly", "unstable", "rc", "beta"),
     ),
     "jellyseerr": ServiceSpec(
         key="jellyseerr",
@@ -162,6 +174,29 @@ SERVICES: dict[str, ServiceSpec] = {
         api_version="v1",
         container_port=8080,
     ),
+    "ntfy": ServiceSpec(
+        key="ntfy",
+        label="Atualizações",
+        description="Feed de atualizações de imagens via Diun",
+        port=8090,
+        image="binwiederhier/ntfy:v2.38.4",
+        icon="fas fa-bell",
+        healthcheck_path="/v1/health",
+        api_version="v1",
+        container_port=80,
+        checked=False,
+    ),
+    "diun": ServiceSpec(
+        key="diun",
+        label="Diun",
+        description="Monitor de novas versões de imagens Docker",
+        port=0,
+        image="crazymax/diun:4.34.0",
+        icon="fas fa-arrows-rotate",
+        checked=False,
+        selectable=False,
+        dashboard=False,
+    ),
 }
 
 
@@ -174,6 +209,7 @@ def internal_url(key: str, path: str = "") -> str:
 # Order used by the live status table and the final summary.
 STATUS_ORDER = (
     "dashy",
+    "ntfy",
     "prowlarr",
     "jackett",
     "radarr",
@@ -194,12 +230,15 @@ SERVICE_CHOICES = [
         "description": spec.description,
     }
     for key, spec in SERVICES.items()
+    if spec.selectable
 ]
 
 # Selecting a service can pull in required companions.
 SERVICE_IMPLICATIONS = {
     "jellyseerr": {"jellyfin", "radarr", "sonarr"},
     "flaresolverr": {"prowlarr"},
+    "ntfy": {"diun"},
+    "diun": {"ntfy"},
 }
 
 
